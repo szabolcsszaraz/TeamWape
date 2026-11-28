@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 [DisallowMultipleComponent]
@@ -7,21 +8,55 @@ public class GardenProduction : MonoBehaviour
     [SerializeField] private GardenProductionConfig configuration;
 
     [Header("Runtime State")]
+    [SerializeField] private int currentLevel = 1;
+
+    [Tooltip("Completed production work measured in seconds at base speed.")]
     [SerializeField] private float elapsedSeconds;
 
+    private readonly List<GardenProductionConfig.Recipe> availableRecipes = new();
+    private PlayerCoinsManager coinsManager;
     private int recipeIndex;
+    private bool upgradeInProgress;
+
+    public int CurrentLevel => currentLevel;
+    public float SpeedMultiplier { get; private set; } = 1f;
 
     public GardenProductionConfig.Recipe CurrentRecipe { get; private set; }
+    public IReadOnlyList<GardenProductionConfig.Recipe> AvailableRecipes => availableRecipes;
+
+    public GardenProductionConfig.UpgradeLevel NextUpgrade =>
+        configuration != null && currentLevel <= configuration.UpgradeLevels.Count
+            ? configuration.UpgradeLevels[currentLevel - 1]
+            : null;
+
+    public bool CanUpgrade
+    {
+        get
+        {
+            GardenProductionConfig.UpgradeLevel upgrade = NextUpgrade;
+            return isActiveAndEnabled && !upgradeInProgress &&
+                coinsManager != null && upgrade != null &&
+                coinsManager.HasEnoughCoins(upgrade.CoinCost);
+        }
+    }
 
     public float Progress => CurrentRecipe == null
         ? 0f
         : Mathf.Clamp01(elapsedSeconds / CurrentRecipe.DurationSeconds);
+
+    public float RemainingSeconds => CurrentRecipe == null
+        ? 0f
+        : Mathf.Max(0f, CurrentRecipe.DurationSeconds - elapsedSeconds) / SpeedMultiplier;
 
     public bool IsBatchReady => CurrentRecipe != null &&
         elapsedSeconds >= CurrentRecipe.DurationSeconds;
 
     private void Awake()
     {
+        currentLevel = 1;
+        SpeedMultiplier = 1f;
+        elapsedSeconds = 0f;
+
         if (configuration == null || configuration.Recipes.Count == 0)
         {
             Debug.LogError(
@@ -50,6 +85,39 @@ public class GardenProduction : MonoBehaviour
             }
         }
 
+        float previousSpeed = 1f;
+
+        foreach (GardenProductionConfig.UpgradeLevel upgrade in configuration.UpgradeLevels)
+        {
+            if (upgrade == null || upgrade.CoinCost < 0 ||
+                float.IsNaN(upgrade.SpeedMultiplier) ||
+                float.IsInfinity(upgrade.SpeedMultiplier) ||
+                upgrade.SpeedMultiplier < previousSpeed)
+            {
+                Debug.LogError(
+                    "GardenProduction: Each upgrade needs a valid cost and a speed at least as high as the previous level.",
+                    this
+                );
+                enabled = false;
+                return;
+            }
+
+            previousSpeed = upgrade.SpeedMultiplier;
+        }
+
+        RefreshAvailableRecipes();
+
+        if (availableRecipes.Count == 0)
+        {
+            Debug.LogError(
+                "GardenProduction: At least one recipe must be available at level 1.",
+                this
+            );
+            enabled = false;
+            return;
+        }
+
+        coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
         StartRecipe(0);
     }
 
@@ -59,9 +127,34 @@ public class GardenProduction : MonoBehaviour
             return;
 
         elapsedSeconds = Mathf.Min(
-            elapsedSeconds + Time.deltaTime,
+            elapsedSeconds + Time.deltaTime * SpeedMultiplier,
             CurrentRecipe.DurationSeconds
         );
+    }
+
+    public bool TryUpgrade()
+    {
+        if (!CanUpgrade)
+            return false;
+
+        GardenProductionConfig.UpgradeLevel upgrade = NextUpgrade;
+        upgradeInProgress = true;
+
+        try
+        {
+            if (!coinsManager.TrySpendCoins(upgrade.CoinCost))
+                return false;
+
+            currentLevel++;
+            SpeedMultiplier = upgrade.SpeedMultiplier;
+            RefreshAvailableRecipes();
+            recipeIndex = availableRecipes.IndexOf(CurrentRecipe);
+            return true;
+        }
+        finally
+        {
+            upgradeInProgress = false;
+        }
     }
 
     public bool TryCollect()
@@ -77,15 +170,26 @@ public class GardenProduction : MonoBehaviour
             return false;
         }
 
-        int nextRecipeIndex = (recipeIndex + 1) % configuration.Recipes.Count;
+        int nextRecipeIndex = (recipeIndex + 1) % availableRecipes.Count;
         StartRecipe(nextRecipeIndex);
         return true;
+    }
+
+    private void RefreshAvailableRecipes()
+    {
+        availableRecipes.Clear();
+
+        foreach (GardenProductionConfig.Recipe recipe in configuration.Recipes)
+        {
+            if (recipe.RequiredBuildingLevel <= currentLevel)
+                availableRecipes.Add(recipe);
+        }
     }
 
     private void StartRecipe(int index)
     {
         recipeIndex = index;
-        CurrentRecipe = configuration.Recipes[index];
+        CurrentRecipe = availableRecipes[index];
         elapsedSeconds = 0f;
     }
 }

@@ -25,6 +25,7 @@ public class BuildingSelectionUI : MonoBehaviour
     [SerializeField] private WorkerAssignment targetBuilding;
 
     private WorkerAssignment selectedBuilding;
+    private ProductionBuildingPanel productionBuildingPanel;
 
     private void Start()
     {
@@ -49,6 +50,8 @@ public class BuildingSelectionUI : MonoBehaviour
 
         if (buildingWorkersPanel != null)
         {
+            productionBuildingPanel =
+                buildingWorkersPanel.GetComponent<ProductionBuildingPanel>();
             buildingWorkersPanel.SetActive(false);
         }
 
@@ -164,6 +167,19 @@ public class BuildingSelectionUI : MonoBehaviour
                 return;
             }
 
+            GardenProduction production =
+                hit.collider.GetComponentInParent<GardenProduction>();
+
+            if (production != null && productionBuildingPanel != null)
+            {
+                if (selectedWorker == null)
+                {
+                    ShowProductionPanel(production);
+                }
+
+                return;
+            }
+
             WorkerAssignment building =
                 hit.collider.GetComponentInParent<WorkerAssignment>();
 
@@ -195,9 +211,18 @@ public class BuildingSelectionUI : MonoBehaviour
         ShowBuildingPanel(building);
     }
 
+    private void ShowProductionPanel(GardenProduction production)
+    {
+        HideWorkerPerformance();
+        selectedBuilding = null;
+        buildingWorkersPanel.SetActive(true);
+        productionBuildingPanel.Show(production);
+    }
+
     private void ShowBuildingPanel(WorkerAssignment building)
     {
         HideWorkerPerformance();
+        productionBuildingPanel?.Clear();
         selectedBuilding = building;
 
         if (buildingWorkersPanel != null)
@@ -224,6 +249,7 @@ public class BuildingSelectionUI : MonoBehaviour
         }
 
         HideWorkerPerformance();
+        productionBuildingPanel?.Clear();
         selectedBuilding = null;
 
         if (buildingWorkersPanel != null)
@@ -285,8 +311,7 @@ public class BuildingSelectionUI : MonoBehaviour
 
         Debug.Log(
             $"Transfer started: {worker.WorkerName} " +
-            $"from {sourceBuilding.name}. " +
-            "Select a destination building.",
+            $"from {sourceBuilding.name}. Select a destination building.",
             this
         );
     }
@@ -357,7 +382,7 @@ public class BuildingSelectionUI : MonoBehaviour
         WorkerAssignment originalBuilding = sourceBuilding;
         WorkerAssignment destinationBuilding = targetBuilding;
 
-        // Remove worker from the original building.
+        // Remove worker from the source only after validation.
         bool removed = originalBuilding.RemoveWorker(workerToMove);
 
         if (!removed)
@@ -372,13 +397,11 @@ public class BuildingSelectionUI : MonoBehaviour
             return;
         }
 
-        // Add worker to the destination building.
         bool added = destinationBuilding.AddWorker(workerToMove);
 
         if (!added)
         {
-            // Restore the original assignment
-            // if the destination rejected the worker.
+            // Restore the original assignment if the destination rejected the worker.
             bool restored = originalBuilding.AddWorker(workerToMove);
 
             if (!restored)
@@ -406,8 +429,6 @@ public class BuildingSelectionUI : MonoBehaviour
         // Finish the transfer.
         CancelTransfer();
 
-        // Automatically display workers
-        // assigned to the destination building.
         ShowBuildingPanel(destinationBuilding);
     }
 

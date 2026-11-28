@@ -1,3 +1,4 @@
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -11,11 +12,13 @@ public class GardenProductionUI : MonoBehaviour
     [SerializeField] private Slider progressSlider;
     [SerializeField] private Button collectButton;
     [SerializeField] private string productionVerb = "Growing";
+    [SerializeField] private TMP_Text availableIngredientsText;
 
     private GardenProduction production;
     private Camera gameplayCamera;
     private GardenProductionConfig.Recipe displayedRecipe;
     private bool displayedReady;
+    private int displayedLevel = -1;
 
     private void Awake()
     {
@@ -37,7 +40,8 @@ public class GardenProductionUI : MonoBehaviour
 
     private void OnEnable()
     {
-        collectButton.onClick.AddListener(HandleCollect);
+        if (collectButton != null)
+            collectButton.onClick.AddListener(HandleCollect);
     }
 
     private void OnDisable()
@@ -82,6 +86,15 @@ public class GardenProductionUI : MonoBehaviour
         collectButton.interactable = production.isActiveAndEnabled &&
             isReady && PlayerIngredientInventory.Instance != null;
 
+        if (availableIngredientsText != null && displayedLevel != production.CurrentLevel)
+        {
+            displayedLevel = production.CurrentLevel;
+            availableIngredientsText.text = string.Join(
+                ", ",
+                production.AvailableRecipes.Select(item => item.Ingredient)
+            );
+        }
+
         if (recipe == displayedRecipe && isReady == displayedReady)
             return;
 
@@ -102,4 +115,5 @@ public class GardenProductionUI : MonoBehaviour
             ? $"{recipe.Ingredient} ready"
             : $"{verb} {recipe.Ingredient}";
     }
+
 }
