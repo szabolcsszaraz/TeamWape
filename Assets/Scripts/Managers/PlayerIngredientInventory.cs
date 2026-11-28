@@ -65,6 +65,26 @@ public class PlayerIngredientInventory : MonoBehaviour
         return true;
     }
 
+    public bool TryRemoveIngredient(IngredientType ingredient, int amount)
+    {
+        if (amount <= 0)
+            return false;
+
+        IngredientStack stack = ingredients.Find(
+            item => item.ingredient == ingredient
+        );
+
+        if (stack == null || stack.amount < amount)
+            return false;
+
+        stack.amount -= amount;
+
+        if (stack.amount == 0)
+            ingredients.Remove(stack);
+
+        return true;
+    }
+
     private void OnDestroy()
     {
         if (Instance == this)
