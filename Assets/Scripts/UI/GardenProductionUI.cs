@@ -10,6 +10,7 @@ public class GardenProductionUI : MonoBehaviour
     [SerializeField] private TMP_Text ingredientText;
     [SerializeField] private Slider progressSlider;
     [SerializeField] private Button collectButton;
+    [SerializeField] private string productionVerb = "Growing";
 
     private GardenProduction production;
     private Camera gameplayCamera;
@@ -93,8 +94,12 @@ public class GardenProductionUI : MonoBehaviour
             return;
         }
 
+        string verb = string.IsNullOrWhiteSpace(productionVerb)
+            ? "Growing"
+            : productionVerb;
+
         ingredientText.text = isReady
             ? $"{recipe.Ingredient} ready"
-            : $"Growing {recipe.Ingredient}";
+            : $"{verb} {recipe.Ingredient}";
     }
 }
