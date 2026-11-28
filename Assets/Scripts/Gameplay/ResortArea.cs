@@ -1,16 +1,33 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 [DisallowMultipleComponent]
 public class ResortArea : MonoBehaviour
 {
+    [Serializable]
+    public class GuestNeedEntry
+    {
+        [SerializeField] private GuestNeedType needType;
+
+        [Tooltip("Relative selection weight. Zero excludes this need from generation.")]
+        [SerializeField, Min(0f)] private float generationWeight = 1f;
+
+        public GuestNeedType NeedType => needType;
+        public float GenerationWeight => generationWeight;
+    }
+
     [Tooltip("Enable for areas the player can access from the start.")]
     [SerializeField] private bool startsUnlocked;
+
+    [Header("Guest Needs")]
+    [SerializeField] private List<GuestNeedEntry> guestNeeds = new();
 
     [Header("Runtime State")]
     [SerializeField] private AreaState currentState = AreaState.Locked;
 
     public AreaState CurrentState => currentState;
+    public IReadOnlyList<GuestNeedEntry> GuestNeeds => guestNeeds;
 
     public event Action<AreaState> OnStateChanged;
 

@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -7,9 +6,8 @@ public class GuestNeedsManager : MonoBehaviour
 {
     public static GuestNeedsManager Instance { get; private set; }
 
-    // Filled by ServiceBuildings in the scene (a need is only
-    // unlocked when a building can serve it).
     [Header("Unlocked Needs")]
+    [Tooltip("Needs unlocked by buildings. Area assignments take precedence.")]
     [SerializeField]
     private List<GuestNeedType> unlockedNeedTypes = new();
 
@@ -24,16 +22,19 @@ public class GuestNeedsManager : MonoBehaviour
     [SerializeField]
     private List<GuestNeed> needs = new();
 
+    private readonly List<GuestNeedType> activeNeedTypes = new();
+    private readonly Dictionary<GuestNeedType, float> areaGenerationWeights = new();
+    private ResortArea[] resortAreas = Array.Empty<ResortArea>();
+    private WaveManager waveManager;
+
     public IReadOnlyList<GuestNeed> Needs => needs;
 
     public IReadOnlyList<GuestNeedType> UnlockedNeedTypes
-        => unlockedNeedTypes;
+        => activeNeedTypes;
 
     public event Action<GuestNeed> OnDemandAdded;
     public event Action<GuestNeed> OnNeedStatusChanged;
     public event Action OnNeedsReset;
-
-    private WaveManager waveManager;
 
     private void Awake()
     {
@@ -45,11 +46,25 @@ public class GuestNeedsManager : MonoBehaviour
 
         Instance = this;
 
+        resortAreas = FindObjectsByType<ResortArea>(
+            FindObjectsInactive.Include,
+            FindObjectsSortMode.None
+        );
+
+        foreach (ResortArea area in resortAreas)
+        {
+            area.OnStateChanged += HandleAreaStateChanged;
+        }
+
+        RefreshActiveNeeds();
         CreateNeeds();
     }
 
     private void Start()
     {
+        // All active areas have initialized their starting state by now.
+        RefreshActiveNeeds();
+
         waveManager = WaveManager.Instance;
 
         if (waveManager != null)
@@ -60,6 +75,85 @@ public class GuestNeedsManager : MonoBehaviour
         {
             Debug.LogError("GuestNeedsManager: WaveManager not found!");
         }
+    }
+
+    private void HandleAreaStateChanged(AreaState state)
+    {
+        if (state == AreaState.Unlocked)
+        {
+            RefreshActiveNeeds();
+        }
+    }
+
+    private void RefreshActiveNeeds()
+    {
+        activeNeedTypes.Clear();
+        areaGenerationWeights.Clear();
+
+        HashSet<GuestNeedType> areaNeedTypes = new();
+
+        foreach (ResortArea area in resortAreas)
+        {
+            if (area == null)
+                continue;
+
+            foreach (ResortArea.GuestNeedEntry entry in area.GuestNeeds)
+            {
+                if (entry == null)
+                    continue;
+
+                GuestNeedType needType = entry.NeedType;
+                areaNeedTypes.Add(needType);
+
+                if (area.CurrentState != AreaState.Unlocked)
+                    continue;
+
+                float weight = entry.GenerationWeight;
+                if (float.IsNaN(weight) || float.IsInfinity(weight) || weight < 0f)
+                {
+                    weight = 0f;
+                }
+
+                if (areaGenerationWeights.TryGetValue(needType, out float existingWeight))
+                {
+                    areaGenerationWeights[needType] = Mathf.Max(existingWeight, weight);
+                }
+                else
+                {
+                    areaGenerationWeights.Add(needType, weight);
+                    activeNeedTypes.Add(needType);
+                }
+            }
+        }
+
+        foreach (GuestNeedType needType in unlockedNeedTypes)
+        {
+            if (!areaNeedTypes.Contains(needType) &&
+                !activeNeedTypes.Contains(needType))
+            {
+                activeNeedTypes.Add(needType);
+            }
+        }
+    }
+
+    public IReadOnlyList<(GuestNeedType NeedType, float Weight)> CreateGenerationPool()
+    {
+        List<(GuestNeedType NeedType, float Weight)> pool =
+            new(activeNeedTypes.Count);
+
+        foreach (GuestNeedType needType in activeNeedTypes)
+        {
+            float weight = areaGenerationWeights.TryGetValue(needType, out float areaWeight)
+                ? areaWeight
+                : 1f;
+
+            if (weight > 0f)
+            {
+                pool.Add((needType, weight));
+            }
+        }
+
+        return pool;
     }
 
     private void CreateNeeds()
@@ -120,19 +214,24 @@ public class GuestNeedsManager : MonoBehaviour
 
     public bool IsUnlocked(GuestNeedType type)
     {
-        return unlockedNeedTypes.Contains(type);
+        return activeNeedTypes.Contains(type);
     }
 
     public void UnlockNeed(GuestNeedType type)
     {
-        if (IsUnlocked(type))
+        if (unlockedNeedTypes.Contains(type))
         {
             return;
         }
 
+        bool wasUnlocked = IsUnlocked(type);
         unlockedNeedTypes.Add(type);
+        RefreshActiveNeeds();
 
-        Debug.Log($"{type.ToDisplayName()} need unlocked!");
+        if (!wasUnlocked && IsUnlocked(type))
+        {
+            Debug.Log($"{type.ToDisplayName()} need unlocked!");
+        }
     }
 
     // Tourist spawned with this need: counts as demand, but the unit
@@ -219,6 +318,14 @@ public class GuestNeedsManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        foreach (ResortArea area in resortAreas)
+        {
+            if (area != null)
+            {
+                area.OnStateChanged -= HandleAreaStateChanged;
+            }
+        }
+
         if (waveManager != null)
         {
             waveManager.OnWaveStarted -= HandleWaveStarted;
@@ -239,11 +346,10 @@ public class GuestNeedsManager : MonoBehaviour
         }
     }
 
-    // Temporary helpers until SCRUM-88 buildings serve needs.
     [ContextMenu("Test / Add 5 Demand To Unlocked Needs")]
     private void TestAddDemand()
     {
-        foreach (GuestNeedType needType in unlockedNeedTypes)
+        foreach (GuestNeedType needType in activeNeedTypes)
         {
             AddDemand(needType, 5);
         }
@@ -265,6 +371,8 @@ public class GuestNeedsManager : MonoBehaviour
 
                 need.CompleteService();
             }
+
+            Debug.Log(need.ToString());
         }
 
         TestLogNeeds();
