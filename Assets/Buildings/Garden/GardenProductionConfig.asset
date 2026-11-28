@@ -16,6 +16,17 @@ MonoBehaviour:
   - ingredient: 0
     durationSeconds: 10
     yieldAmount: 3
+    requiredBuildingLevel: 1
   - ingredient: 1
     durationSeconds: 15
     yieldAmount: 2
+    requiredBuildingLevel: 1
+  - ingredient: 3
+    durationSeconds: 18
+    yieldAmount: 2
+    requiredBuildingLevel: 2
+  upgradeLevels:
+  - coinCost: 150
+    speedMultiplier: 1.25
+  - coinCost: 300
+    speedMultiplier: 1.5
