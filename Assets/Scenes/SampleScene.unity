@@ -8313,6 +8313,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ResortArea
   startsUnlocked: 0
+  guestNeeds:
+  - needType: 4
+    generationWeight: 0.5
   currentState: 0
 --- !u!1001 &1132838449
 PrefabInstance:
@@ -16161,6 +16164,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ResortArea
   startsUnlocked: 1
+  guestNeeds: []
   currentState: 3
 --- !u!1 &2049989137
 GameObject:

@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -103,6 +102,12 @@ public class WaveManager : MonoBehaviour
             return;
         }
 
+        GuestNeedsManager needsManager = GuestNeedsManager.Instance;
+        IReadOnlyList<(GuestNeedType NeedType, float Weight)> waveNeedPool =
+            needsManager != null
+                ? needsManager.CreateGenerationPool()
+                : Array.Empty<(GuestNeedType, float)>();
+
         CurrentWave++;
         lastWaveDay = currentDay;
 
@@ -116,10 +121,12 @@ public class WaveManager : MonoBehaviour
 
         OnWaveStarted?.Invoke(CurrentWave);
 
-        spawnCoroutine = StartCoroutine(SpawnTourists());
+        spawnCoroutine = StartCoroutine(SpawnTourists(waveNeedPool));
     }
 
-    private IEnumerator SpawnTourists()
+    private IEnumerator SpawnTourists(
+        IReadOnlyList<(GuestNeedType NeedType, float Weight)> waveNeedPool
+    )
     {
         for (int i = 0; i < touristsPerWave; i++)
         {
@@ -140,6 +147,11 @@ public class WaveManager : MonoBehaviour
 
             tourist.name =
                 $"Tourist_{CurrentWave}_{i + 1}";
+
+            if (tourist.TryGetComponent(out TouristNeeds touristNeeds))
+            {
+                touristNeeds.SetWaveNeedPool(waveNeedPool);
+            }
 
             spawnedTourists++;
 
