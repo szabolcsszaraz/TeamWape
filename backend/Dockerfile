@@ -6,6 +6,7 @@ WORKDIR /app
 
 COPY public/ /app/public/
 COPY src/ /app/src/
+COPY database/ /app/database/
 
 EXPOSE 8080
 
