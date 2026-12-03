@@ -51,12 +51,39 @@ public class ApiClient : MonoBehaviour
 
         using (UnityWebRequest request = UnityWebRequest.Get(url))
         {
+#if UNITY_EDITOR
+            // Read the demo token from the local environment.
+            // Never store this token in source code or Unity assets.
+            string demoToken =
+                Environment.GetEnvironmentVariable("DEMO_API_TOKEN");
+
+            if (string.IsNullOrWhiteSpace(demoToken))
+            {
+                Debug.LogError(
+                    "[API] DEMO_API_TOKEN environment variable is missing."
+                );
+                yield break;
+            }
+
+            request.SetRequestHeader(
+                "Authorization",
+                "Bearer " + demoToken
+            );
+#else
+            // Shared demo authentication must not be used in Android builds.
+            Debug.LogError(
+                "[API] Demo authentication is available only in the Unity Editor."
+            );
+            yield break;
+#endif
+
             yield return request.SendWebRequest();
 
             if (request.result != UnityWebRequest.Result.Success)
             {
                 Debug.LogError(
-                    "[API] Player request failed: " + request.error
+                    "[API] Player request failed: " +
+                    request.responseCode + " - " + request.error
                 );
                 yield break;
             }
@@ -92,7 +119,7 @@ public class ApiClient : MonoBehaviour
             Debug.Log("[API] Gems: " + player.gems);
             Debug.Log("[API] Resources: " + player.resources);
 
-            // Load Resort Level and XP from MariaDB.
+            // Load Resort Level and XP.
             ResortProgressionManager progressionManager =
                 FindFirstObjectByType<ResortProgressionManager>();
 
@@ -111,52 +138,46 @@ public class ApiClient : MonoBehaviour
                 );
             }
 
-            // Load Coins from MariaDB.
+            // Load Coins.
             PlayerCoinsManager coinsManager =
                 FindFirstObjectByType<PlayerCoinsManager>();
 
             if (coinsManager == null)
             {
-                Debug.LogError(
-                    "[API] PlayerCoinsManager not found!"
-                );
+                Debug.LogError("[API] PlayerCoinsManager not found!");
             }
             else
             {
                 coinsManager.LoadFromServer(player.coins);
             }
 
-            // Load Gems from MariaDB.
+            // Load Gems.
             PlayerGemsManager gemsManager =
                 FindFirstObjectByType<PlayerGemsManager>();
 
             if (gemsManager == null)
             {
-                Debug.LogError(
-                    "[API] PlayerGemsManager not found!"
-                );
+                Debug.LogError("[API] PlayerGemsManager not found!");
             }
             else
             {
                 gemsManager.LoadFromServer(player.gems);
             }
 
-            // Load Resources from MariaDB.
+            // Load Resources.
             PlayerResourcesManager resourcesManager =
                 FindFirstObjectByType<PlayerResourcesManager>();
 
             if (resourcesManager == null)
             {
-                Debug.LogError(
-                    "[API] PlayerResourcesManager not found!"
-                );
+                Debug.LogError("[API] PlayerResourcesManager not found!");
             }
             else
             {
                 resourcesManager.LoadFromServer(player.resources);
             }
 
-            // SCRUM-132: Load inventory from MariaDB.
+            // Load Inventory.
             PlayerIngredientInventory inventory =
                 PlayerIngredientInventory.Instance;
 
@@ -171,8 +192,7 @@ public class ApiClient : MonoBehaviour
                 inventory.LoadFromServer(player.inventory);
             }
 
-
-            // SCRUM-132: Load current day from MariaDB.
+            // Load Current Day.
             DayStateManager dayManager =
                 DayStateManager.Instance;
 
@@ -186,8 +206,6 @@ public class ApiClient : MonoBehaviour
             }
 
             Debug.Log("[API] Player data loaded successfully.");
-
-            // Inventory and current day will be connected later.
         }
     }
 }
