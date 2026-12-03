@@ -2,49 +2,42 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/BuildingProgression.php';
+require_once __DIR__ . '/BuildingRepairProgression.php';
+
 final class PlayerRepository
 {
     public static function findById(PDO $db, int $playerId): ?array
     {
-        $stmt = $db->prepare(
-            'SELECT
-                p.id,
-                p.coins,
-                p.gems,
-                p.resources,
-                pr.resort_level,
-                pr.current_xp,
-                pr.total_xp,
-                pr.current_day
-             FROM players p
-             LEFT JOIN player_progress pr
-                ON pr.player_id = p.id
-             WHERE p.id = :player_id'
-        );
+        $stmt = $db->prepare('SELECT id FROM players WHERE id=:id');
+        $stmt->execute(['id'=>$playerId]);
+        if (!$stmt->fetch()) return null;
 
-        $stmt->execute([
-            'player_id' => $playerId
-        ]);
+        // Both completion methods lock player -> progress -> buildings.
+        BuildingRepairProgression::completeFinishedRepairs($db, $playerId);
+        BuildingProgression::completeFinishedUpgrades($db, $playerId);
 
+        $stmt = $db->prepare('SELECT p.id, p.coins, p.gems, p.resources, pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day FROM players p LEFT JOIN player_progress pr ON pr.player_id=p.id WHERE p.id=:id');
+        $stmt->execute(['id'=>$playerId]);
         $player = $stmt->fetch();
+        if (!$player) return null;
 
-        if ($player === false) {
-            return null;
+        $stmt = $db->prepare('SELECT ingredient_type, amount FROM player_inventory WHERE player_id=:id ORDER BY ingredient_type');
+        $stmt->execute(['id'=>$playerId]);
+        $player['inventory'] = $stmt->fetchAll();
+
+        $stmt = $db->prepare("SELECT building_key, current_level, repair_status, repair_ends_at, upgrade_ends_at, CASE WHEN repair_ends_at IS NULL THEN 0 ELSE GREATEST(0, CEILING(TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), repair_ends_at)/1000000)) END AS repair_remaining_seconds, CASE WHEN upgrade_ends_at IS NULL THEN 0 ELSE GREATEST(0, CEILING(TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), upgrade_ends_at)/1000000)) END AS upgrade_remaining_seconds FROM player_buildings WHERE player_id=:id ORDER BY building_key");
+        $stmt->execute(['id'=>$playerId]);
+        $buildings = $stmt->fetchAll();
+        foreach ($buildings as &$b) {
+            $b['current_level'] = (int) $b['current_level'];
+            $b['repair_remaining_seconds'] = (int) $b['repair_remaining_seconds'];
+            $b['upgrade_remaining_seconds'] = (int) $b['upgrade_remaining_seconds'];
+            $b['is_repairing'] = $b['repair_status'] === 'in_progress' && $b['repair_ends_at'] !== null;
+            $b['is_upgrading'] = $b['upgrade_ends_at'] !== null;
         }
-
-        $inventoryStmt = $db->prepare(
-            'SELECT ingredient_type, amount
-             FROM player_inventory
-             WHERE player_id = :player_id
-             ORDER BY ingredient_type'
-        );
-
-        $inventoryStmt->execute([
-            'player_id' => $playerId
-        ]);
-
-        $player['inventory'] = $inventoryStmt->fetchAll();
-
+        unset($b);
+        $player['buildings'] = $buildings;
         return $player;
     }
 }
