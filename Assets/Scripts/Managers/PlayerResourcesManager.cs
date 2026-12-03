@@ -82,6 +82,28 @@ public class PlayerResourcesManager : MonoBehaviour
         );
     }
 
+
+    // SCRUM-132: Load Resources from the backend.
+    public void LoadFromServer(int resources)
+    {
+        if (resources < 0)
+        {
+            Debug.LogError(
+                "PlayerResourcesManager: Invalid server Resources value."
+            );
+            return;
+        }
+
+        currentResources = resources;
+
+        OnResourcesChanged?.Invoke(currentResources);
+
+        Debug.Log(
+            $"PlayerResourcesManager: Loaded from server. Resources={currentResources}"
+        );
+    }
+
+
     private bool CanConvert(ConversionRate rate, PlayerIngredientInventory inventory)
     {
         return isActiveAndEnabled &&
