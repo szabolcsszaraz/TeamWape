@@ -75,6 +75,27 @@ public class PlayerGemsManager : MonoBehaviour
 #endif
     }
 
+    public void LoadFromServer(int gems)
+    {
+        if (gems < 0)
+        {
+            Debug.LogError(
+                "PlayerGemsManager: Invalid server Gems value."
+            );
+            return;
+        }
+
+        currentGems = gems;
+
+        UpdateGemsUI();
+        OnGemsChanged?.Invoke(currentGems);
+
+        Debug.Log(
+            $"PlayerGemsManager: Loaded from server. Gems={currentGems}"
+        );
+    }
+
+
     public void AddGems(int amount)
     {
         if (amount <= 0)

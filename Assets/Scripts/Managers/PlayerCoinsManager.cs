@@ -79,6 +79,26 @@ public class PlayerCoinsManager : MonoBehaviour
         );
     }
 
+    public void LoadFromServer(int coins)
+    {
+        if (coins < 0)
+        {
+            Debug.LogError(
+                "PlayerCoinsManager: Invalid server coin balance."
+            );
+            return;
+        }
+
+        currentCoins = coins;
+
+        UpdateCoinsUI();
+        OnCoinsChanged?.Invoke(currentCoins);
+
+        Debug.Log(
+            $"PlayerCoinsManager: Loaded from server. Coins={currentCoins}"
+        );
+    }
+
     public void AddCoins(int amount)
     {
         if (amount <= 0)

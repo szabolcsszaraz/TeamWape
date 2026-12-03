@@ -71,8 +71,6 @@ public class ResortProgressionManager : MonoBehaviour
         currentXP = Mathf.Max(0, startingXP);
         totalXP = currentXP;
 
-        // Normalize starting XP if it already exceeds
-        // the required XP for the starting level.
         ApplyLevelUps();
     }
 
@@ -96,6 +94,32 @@ public class ResortProgressionManager : MonoBehaviour
 
         Debug.Log(
             "ResortProgressionManager: Connected to ServicePerformanceTracker."
+        );
+    }
+
+    // SCRUM-132: Load saved progression from the backend.
+    public void LoadFromServer(int level, int xp, int total)
+    {
+        if (level < 1 || xp < 0 || total < 0)
+        {
+            Debug.LogError(
+                "ResortProgressionManager: Invalid server progression data."
+            );
+            return;
+        }
+
+        currentLevel = level;
+        currentXP = xp;
+        totalXP = total;
+
+        // Notify the existing UI about the new values.
+        OnProgressionChanged?.Invoke(currentLevel, currentXP);
+
+        Debug.Log(
+            $"ResortProgressionManager: Loaded from server. " +
+            $"Level={currentLevel}, " +
+            $"XP={currentXP}, " +
+            $"TotalXP={totalXP}"
         );
     }
 
@@ -124,7 +148,6 @@ public class ResortProgressionManager : MonoBehaviour
         lastCalculatedXP =
             CalculateWaveXP(lastSuccessfulServices);
 
-        // SCRUM-215: Credit earned XP.
         AddXP(lastCalculatedXP);
 
         Debug.Log(
@@ -142,7 +165,6 @@ public class ResortProgressionManager : MonoBehaviour
         if (amount <= 0)
             return;
 
-        // Protect against integer overflow.
         long newCurrentXP = (long)currentXP + amount;
         long newTotalXP = (long)totalXP + amount;
 
@@ -151,7 +173,6 @@ public class ResortProgressionManager : MonoBehaviour
 
         ApplyLevelUps();
 
-        // Used later by the HUD.
         OnProgressionChanged?.Invoke(currentLevel, currentXP);
     }
 
