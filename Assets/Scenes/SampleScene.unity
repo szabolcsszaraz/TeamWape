@@ -2157,6 +2157,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9e1874a676d8e53479b150ac7dee19e8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BuildingRepair
+  buildingKey: bungalow_01
   ruinsVersion: {fileID: 1132838451}
   repairedVersion: {fileID: 1298291511}
   hideWhileRuined: {fileID: 1945833100}
@@ -4103,6 +4104,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: db366bf8327632c44bb546549e8f158d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BuildingUpgrade
+  buildingKey: hotel_01
   levels:
   - version: {fileID: 548431583}
     cost: 0
@@ -4122,7 +4124,6 @@ MonoBehaviour:
   isUpgrading: 0
   upgradeRemainingTime: 0
   upgradeTotalDuration: 0
-  pendingUpgradeXP: 0
   secondsPerGem: 10
 --- !u!114 &513137890
 MonoBehaviour:
@@ -17333,7 +17334,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 2102555050}
   m_HandleRect: {fileID: 2102555049}
   m_Direction: 2
-  m_Value: 0
+  m_Value: 1
   m_Size: 1
   m_NumberOfSteps: 0
   m_OnValueChanged:
@@ -18213,6 +18214,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9e1874a676d8e53479b150ac7dee19e8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BuildingRepair
+  buildingKey: pool_01
   ruinsVersion: {fileID: 385516045}
   repairedVersion: {fileID: 1556843881}
   hideWhileRuined: {fileID: 1352161071}

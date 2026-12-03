@@ -3,12 +3,12 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/ApiErrorHandler.php';
-
 ApiErrorHandler::register();
-
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PlayerRepository.php';
 require_once __DIR__ . '/../src/ApiAuthentication.php';
+require_once __DIR__ . '/../src/BuildingProgression.php';
+require_once __DIR__ . '/../src/BuildingRepairProgression.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -16,127 +16,99 @@ header('Cache-Control: no-store');
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
-// GET /api/health
-if ($method === 'GET' && $path === '/api/health') {
-    http_response_code(200);
-
-    echo json_encode([
-        'status' => 'ok',
-        'service' => 'resort-empire-api',
-        'version' => '1.0.0'
-    ]);
-
+$reply = static function (int $code, array $data): never {
+    http_response_code($code);
+    echo json_encode($data, JSON_UNESCAPED_SLASHES);
     exit;
-}
+};
 
-// GET /api/health/db
+if ($method === 'GET' && $path === '/api/health') {
+    $reply(200, ['status'=>'ok','service'=>'resort-empire-api','version'=>'1.0.0']);
+}
 if ($method === 'GET' && $path === '/api/health/db') {
     try {
-        $db = Database::connect();
-
-        $db->query('SELECT 1');
-
-        http_response_code(200);
-
-        echo json_encode([
-            'status' => 'ok',
-            'database' => 'connected'
-        ]);
+        Database::connect()->query('SELECT 1');
+        $reply(200, ['status'=>'ok','database'=>'connected']);
     } catch (PDOException | RuntimeException $e) {
-        error_log(
-            'Database health check failed: ' . $e->getMessage()
-        );
-
-        http_response_code(503);
-
-        echo json_encode([
-            'status' => 'error',
-            'database' => 'unavailable'
-        ]);
+        error_log('DB health: ' . $e->getMessage());
+        $reply(503, ['status'=>'error','database'=>'unavailable']);
     }
-
-    exit;
 }
 
-// GET /api/player
-// Development-only endpoint with demo token authentication.
-// The shared demo token must not be used in production.
-if ($method === 'GET' && $path === '/api/player') {
-    $authorizationHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+$allowed = [
+    '/api/health' => 'GET',
+    '/api/health/db' => 'GET',
+    '/api/player' => 'GET',
+    '/api/buildings/upgrade' => 'POST',
+    '/api/buildings/skip-upgrade' => 'POST',
+    '/api/buildings/repair' => 'POST',
+    '/api/buildings/skip-repair' => 'POST',
+];
 
-    if (!ApiAuthentication::isAuthorized($authorizationHeader)) {
-        header('WWW-Authenticate: Bearer');
-        http_response_code(401);
+if (!isset($allowed[$path])) {
+    $reply(404, ['status'=>'error','message'=>'Endpoint not found']);
+}
+if ($method !== $allowed[$path]) {
+    header('Allow: ' . $allowed[$path]);
+    $reply(405, ['status'=>'error','message'=>'Method not allowed']);
+}
 
-        echo json_encode([
-            'status' => 'error',
-            'message' => 'Unauthorized'
-        ]);
+// Development-only shared token + fixed player ID. Never expose in a release build.
+$authorizationHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+if (!ApiAuthentication::isAuthorized($authorizationHeader)) {
+    header('WWW-Authenticate: Bearer');
+    $reply(401, ['status'=>'error','message'=>'Unauthorized']);
+}
 
-        exit;
-    }
-
+if ($path === '/api/player') {
     try {
-        $db = Database::connect();
-
-        // Fixed demo player ID.
-        // TODO: Replace with authenticated player identity.
-        $player = PlayerRepository::findById($db, 1);
-
-        if ($player === null) {
-            http_response_code(404);
-
-            echo json_encode([
-                'status' => 'error',
-                'message' => 'Player not found'
-            ]);
-
-            exit;
-        }
-
-        http_response_code(200);
-
-        echo json_encode([
-            'status' => 'ok',
-            'player' => $player
-        ]);
+        $player = PlayerRepository::findById(Database::connect(), 1);
+        if (!$player) $reply(404, ['status'=>'error','message'=>'Player not found']);
+        $reply(200, ['status'=>'ok','player'=>$player]);
     } catch (PDOException | RuntimeException $e) {
-        error_log(
-            'Player lookup failed: ' . $e->getMessage()
-        );
-
-        http_response_code(503);
-
-        echo json_encode([
-            'status' => 'error',
-            'message' => 'Player data unavailable'
-        ]);
+        error_log('Player lookup: ' . $e->getMessage());
+        $reply(503, ['status'=>'error','message'=>'Player data unavailable']);
     }
-
-    exit;
 }
 
-// Known endpoint, but unsupported HTTP method.
-if (in_array($path, [
-    '/api/health',
-    '/api/health/db',
-    '/api/player'
-], true)) {
-    header('Allow: GET');
-    http_response_code(405);
-
-    echo json_encode([
-        'status' => 'error',
-        'message' => 'Method not allowed'
-    ]);
-
-    exit;
+$contentType = $_SERVER['CONTENT_TYPE'] ?? '';
+if (!preg_match('~^application/json(?:\s*;|$)~i', $contentType)) {
+    $reply(415, ['status'=>'error','message'=>'Content-Type must be application/json']);
+}
+if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 4096) {
+    $reply(413, ['status'=>'error','message'=>'Request body too large']);
+}
+$rawBody = file_get_contents('php://input', false, null, 0, 4097);
+if ($rawBody === false || strlen($rawBody) > 4096) {
+    $reply(413, ['status'=>'error','message'=>'Request body too large']);
+}
+try {
+    $body = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+} catch (JsonException $e) {
+    $reply(400, ['status'=>'error','message'=>'Invalid JSON body']);
+}
+if (!is_array($body) || !isset($body['building_key']) || !is_string($body['building_key']) ||
+    !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key'])) {
+    $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
 
-// Unknown endpoint.
-http_response_code(404);
-
-echo json_encode([
-    'status' => 'error',
-    'message' => 'Endpoint not found'
-]);
+try {
+    $db = Database::connect();
+    $key = $body['building_key'];
+    $result = match ($path) {
+        '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, 1, $key),
+        '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, 1, $key),
+        '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, 1, $key),
+        '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, 1, $key),
+    };
+    $reply(200, $result);
+} catch (InvalidArgumentException $e) {
+    $reply(400, ['status'=>'error','message'=>'Unknown building']);
+} catch (DomainException $e) {
+    $message = $e->getMessage();
+    $code = in_array($message, ['Player not found', 'Player progression not found', 'Building not found'], true) ? 404 : 409;
+    $reply($code, ['status'=>'error','message'=>$message]);
+} catch (PDOException | RuntimeException $e) {
+    error_log('Building action: ' . $e->getMessage());
+    $reply(503, ['status'=>'error','message'=>'Building action unavailable']);
+}

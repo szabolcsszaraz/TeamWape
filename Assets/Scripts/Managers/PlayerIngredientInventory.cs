@@ -90,7 +90,8 @@ public class PlayerIngredientInventory : MonoBehaviour
 
         Debug.Log(
             $"PlayerIngredientInventory: Loaded {ingredients.Count} " +
-            "ingredient types from server."
+            "ingredient types from server." +
+            $"{ingredients.Count} types with positive amounts."
         );
     }
 

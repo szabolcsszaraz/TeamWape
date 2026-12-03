@@ -1,3 +1,4 @@
+
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -19,38 +20,60 @@ public class BuildingUpgrade : MonoBehaviour
         [Min(0.1f)] public float serviceTime = 12f;
 
         [Header("Upgrade Timer")]
-        [Tooltip("Seconds required to upgrade TO this level.")]
         [Min(0f)] public float upgradeDuration = 30f;
     }
 
+    [Header("Backend")]
+    [SerializeField]
+    private string buildingKey = "hotel_01";
+
     [Header("Levels (first = starting level)")]
-    [SerializeField] private List<UpgradeLevel> levels = new();
+    [SerializeField]
+    private List<UpgradeLevel> levels = new();
 
     [Header("State")]
-    [SerializeField, Min(1)] private int currentLevel = 1;
+    [SerializeField, Min(1)]
+    private int currentLevel = 1;
 
     [Header("Upgrade Timer State (Runtime)")]
-    [SerializeField] private bool isUpgrading;
-    [SerializeField, Min(0f)] private float upgradeRemainingTime;
-    [SerializeField, Min(0f)] private float upgradeTotalDuration;
-    [SerializeField, Min(0)] private int pendingUpgradeXP;
+    [SerializeField]
+    private bool isUpgrading;
+
+    [SerializeField, Min(0f)]
+    private float upgradeRemainingTime;
+
+    [SerializeField, Min(0f)]
+    private float upgradeTotalDuration;
 
     [Header("Gem Skip Settings")]
-    [Tooltip("How many seconds of upgrade time one Gem covers.")]
-    [SerializeField, Min(0.1f)] private float secondsPerGem = 10f;
+    [SerializeField, Min(0.1f)]
+    private float secondsPerGem = 10f;
 
     private PlayerCoinsManager coinsManager;
     private ResortProgressionManager progressionManager;
     private BuildingRepair buildingRepair;
     private ServiceBuilding serviceBuilding;
     private BuildingLevelRequirements levelRequirements;
+    private ApiClient apiClient;
+
+    private bool hasServerState;
+    private bool upgradeRequestPending;
+    private bool skipRequestPending;
+
+    private float nextServerRefreshTime;
+
+    private const float ServerRefreshInterval = 5f;
+
+    public string BuildingKey => buildingKey;
 
     public int CurrentLevel => currentLevel;
     public int MaxLevel => levels.Count;
     public bool IsUpgrading => isUpgrading;
 
     public float UpgradeRemainingTime =>
-        isUpgrading ? Mathf.Max(0f, upgradeRemainingTime) : 0f;
+        isUpgrading
+            ? Mathf.Max(0f, upgradeRemainingTime)
+            : 0f;
 
     public float UpgradeTotalDuration =>
         isUpgrading ? upgradeTotalDuration : 0f;
@@ -72,25 +95,36 @@ public class BuildingUpgrade : MonoBehaviour
     }
 
     public int UpgradingToLevel =>
-        isUpgrading ? Mathf.Min(currentLevel + 1, MaxLevel) : currentLevel;
+        isUpgrading
+            ? Mathf.Min(currentLevel + 1, MaxLevel)
+            : currentLevel;
 
     public int SkipUpgradeGemCost =>
-        isUpgrading ? CalculateGemCost(UpgradeRemainingTime) : 0;
+        isUpgrading
+            ? CalculateGemCost(UpgradeRemainingTime)
+            : 0;
 
     public float SecondsPerGem => secondsPerGem;
 
     public int MinimumRequiredResortLevel =>
         levelRequirements != null
-            ? levelRequirements.GetMinimumUpgradeResortLevel(currentLevel + 1)
+            ? levelRequirements.GetMinimumUpgradeResortLevel(
+                currentLevel + 1
+            )
             : 1;
 
     public bool MeetsResortLevelRequirement =>
         MinimumRequiredResortLevel <= 1 ||
-        (progressionManager != null &&
-         progressionManager.CurrentLevel >= MinimumRequiredResortLevel);
+        (
+            progressionManager != null &&
+            progressionManager.CurrentLevel >=
+                MinimumRequiredResortLevel
+        );
 
-    // The action panel uses this to keep an existing upgrade visible.
     public bool CanUpgrade =>
+        hasServerState &&
+        !upgradeRequestPending &&
+        !skipRequestPending &&
         !isUpgrading &&
         currentLevel < MaxLevel &&
         (buildingRepair == null || buildingRepair.IsRepaired);
@@ -120,24 +154,44 @@ public class BuildingUpgrade : MonoBehaviour
 
     private void Awake()
     {
-        coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
-        progressionManager = FindFirstObjectByType<ResortProgressionManager>();
+        coinsManager =
+            FindFirstObjectByType<PlayerCoinsManager>();
+
+        progressionManager =
+            FindFirstObjectByType<ResortProgressionManager>();
+
+        apiClient =
+            FindFirstObjectByType<ApiClient>();
 
         buildingRepair = GetComponent<BuildingRepair>();
         serviceBuilding = GetComponent<ServiceBuilding>();
-        levelRequirements = GetComponent<BuildingLevelRequirements>();
+
+        levelRequirements =
+            GetComponent<BuildingLevelRequirements>();
 
         if (serviceBuilding == null)
-            serviceBuilding = GetComponentInChildren<ServiceBuilding>(true);
+        {
+            serviceBuilding =
+                GetComponentInChildren<ServiceBuilding>(true);
+        }
 
-        currentLevel = Mathf.Clamp(currentLevel, 1, Mathf.Max(1, MaxLevel));
+        currentLevel = Mathf.Clamp(
+            currentLevel,
+            1,
+            Mathf.Max(1, MaxLevel)
+        );
+
         secondsPerGem = Mathf.Max(0.1f, secondsPerGem);
 
-        // Timed upgrades are runtime-only.
         isUpgrading = false;
         upgradeRemainingTime = 0f;
         upgradeTotalDuration = 0f;
-        pendingUpgradeXP = 0;
+
+        hasServerState = false;
+        upgradeRequestPending = false;
+        skipRequestPending = false;
+
+        nextServerRefreshTime = 0f;
     }
 
     private void OnValidate()
@@ -154,7 +208,9 @@ public class BuildingUpgrade : MonoBehaviour
         }
 
         if (buildingRepair != null)
+        {
             buildingRepair.OnRepaired += HandleRepaired;
+        }
     }
 
     private void Update()
@@ -162,21 +218,37 @@ public class BuildingUpgrade : MonoBehaviour
         if (!isUpgrading)
             return;
 
-        upgradeRemainingTime = Mathf.Max(
-            0f,
-            upgradeRemainingTime - Time.deltaTime
-        );
+        if (upgradeRemainingTime > 0f)
+        {
+            upgradeRemainingTime = Mathf.Max(
+                0f,
+                upgradeRemainingTime - Time.unscaledDeltaTime
+            );
 
-        OnUpgradeTimerChanged?.Invoke(this);
+            OnUpgradeTimerChanged?.Invoke(this);
+        }
 
-        if (upgradeRemainingTime <= 0f)
-            CompleteUpgrade();
+        // Server controls completion.
+        if (
+            upgradeRemainingTime <= 0f &&
+            Time.unscaledTime >= nextServerRefreshTime &&
+            !skipRequestPending &&
+            !upgradeRequestPending
+        )
+        {
+            nextServerRefreshTime =
+                Time.unscaledTime + ServerRefreshInterval;
+
+            apiClient?.RefreshPlayer();
+        }
     }
 
     private void OnDestroy()
     {
         if (buildingRepair != null)
+        {
             buildingRepair.OnRepaired -= HandleRepaired;
+        }
     }
 
     public int CalculateGemCost(float secondsToSkip)
@@ -195,148 +267,343 @@ public class BuildingUpgrade : MonoBehaviour
 
     public bool TryUpgrade()
     {
-        if (!MeetsResortLevelRequirement)
+        if (!hasServerState)
         {
             Debug.LogWarning(
-                $"{name}: Upgrade requires Resort Level {MinimumRequiredResortLevel}.",
+                $"{name}: Waiting for server building data.",
                 this
             );
+
+            return false;
+        }
+
+        if (upgradeRequestPending || skipRequestPending)
+        {
+            Debug.LogWarning(
+                $"{name}: Another request is in progress.",
+                this
+            );
+
             return false;
         }
 
         if (!CanUpgrade)
         {
-            Debug.Log($"{name}: Upgrade unavailable or already in progress.", this);
-            return false;
-        }
-
-        if (coinsManager == null)
-        {
-            Debug.LogError($"{name}: PlayerCoinsManager not found!", this);
-            return false;
-        }
-
-        int targetLevel = currentLevel + 1;
-        int cost = NextLevelCost;
-        int xp = NextLevelXP;
-        float duration = Mathf.Max(0f, NextLevelUpgradeDuration);
-
-        if (!coinsManager.TrySpendCoins(cost))
-        {
-            Debug.Log(
-                $"{name}: Not enough coins to upgrade " +
-                $"({coinsManager.CurrentCoins}/{cost}).",
+            Debug.LogWarning(
+                $"{name}: Upgrade unavailable.",
                 this
             );
+
             return false;
         }
 
-        isUpgrading = true;
-        upgradeTotalDuration = duration;
-        upgradeRemainingTime = duration;
-        pendingUpgradeXP = xp;
+        if (!MeetsResortLevelRequirement)
+        {
+            Debug.LogWarning(
+                $"{name}: Requires Resort Level " +
+                MinimumRequiredResortLevel,
+                this
+            );
+
+            return false;
+        }
+
+        if (apiClient == null || coinsManager == null)
+        {
+            Debug.LogError(
+                $"{name}: ApiClient or CoinsManager missing.",
+                this
+            );
+
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(buildingKey))
+        {
+            Debug.LogError(
+                $"{name}: Building key is missing.",
+                this
+            );
+
+            return false;
+        }
+
+        upgradeRequestPending = true;
 
         Debug.Log(
-            $"{name}: Started upgrade from level {currentLevel} " +
-            $"to level {targetLevel}. Cost: {cost} Coins. " +
-            $"Duration: {duration:0.0}s. " +
-            $"Initial skip cost: {SkipUpgradeGemCost} Gems.",
+            $"{name}: Sending upgrade request for {buildingKey}...",
+            this
+        );
+
+        apiClient.RequestBuildingUpgrade(
+            buildingKey,
+            HandleUpgradeSuccess,
+            HandleUpgradeError
+        );
+
+        return true;
+    }
+
+    private void HandleUpgradeSuccess(
+        BuildingUpgradeResponse response
+    )
+    {
+        upgradeRequestPending = false;
+
+        if (
+            response == null ||
+            response.building_key != buildingKey ||
+            response.current_level != currentLevel ||
+            response.target_level != currentLevel + 1
+        )
+        {
+            Debug.LogError(
+                $"{name}: Unexpected upgrade response.",
+                this
+            );
+
+            apiClient?.RefreshPlayer();
+            return;
+        }
+
+        // Coins were deducted by the backend.
+        coinsManager?.LoadFromServer(
+            response.coins_remaining
+        );
+
+        isUpgrading = true;
+
+        upgradeTotalDuration = Mathf.Max(
+            0f,
+            response.duration_seconds
+        );
+
+        upgradeRemainingTime = upgradeTotalDuration;
+
+        nextServerRefreshTime =
+            Time.unscaledTime + ServerRefreshInterval;
+
+        Debug.Log(
+            $"{name}: Server approved upgrade " +
+            $"{currentLevel} -> {response.target_level}. " +
+            $"Coins: {response.coins_remaining}, " +
+            $"Duration: {response.duration_seconds}s.",
             this
         );
 
         OnUpgradeStarted?.Invoke(this);
         OnUpgradeTimerChanged?.Invoke(this);
-
-        if (upgradeRemainingTime <= 0f)
-            CompleteUpgrade();
-
-        return true;
     }
 
-    public bool TrySkipUpgradeWithGems(PlayerGemsManager gemsManager)
+    private void HandleUpgradeError(string error)
     {
-        if (!isUpgrading || !isActiveAndEnabled)
-        {
-            Debug.LogWarning($"{name}: Cannot skip - no active upgrade.", this);
-            return false;
-        }
+        upgradeRequestPending = false;
 
-        if (gemsManager == null)
-        {
-            Debug.LogError($"{name}: Cannot skip - PlayerGemsManager missing.", this);
-            return false;
-        }
-
-        // Recalculate the price instead of using a price displayed earlier.
-        int gemCost = SkipUpgradeGemCost;
-
-        if (gemCost <= 0)
-        {
-            Debug.LogWarning(
-                $"{name}: Cannot skip - upgrade is already completing.",
-                this
-            );
-            return false;
-        }
-
-        if (!gemsManager.HasEnoughGems(gemCost))
-        {
-            Debug.LogWarning(
-                $"{name}: Not enough Gems. Available: {gemsManager.CurrentGems}, " +
-                $"required: {gemCost}.",
-                this
-            );
-            return false;
-        }
-
-        if (!gemsManager.TrySpendGems(gemCost))
-            return false;
-
-        Debug.Log(
-            $"{name}: Skipping the remaining {upgradeRemainingTime:0.0}s " +
-            $"for {gemCost} Gems.",
+        Debug.LogWarning(
+            $"{name}: Upgrade rejected: {error}",
             this
         );
 
-        upgradeRemainingTime = 0f;
-        OnUpgradeTimerChanged?.Invoke(this);
+        apiClient?.RefreshPlayer();
+    }
 
-        CompleteUpgrade();
+    public bool TrySkipUpgradeWithGems(
+        PlayerGemsManager gemsManager
+    )
+    {
+        if (!hasServerState || !isUpgrading)
+        {
+            Debug.LogWarning(
+                $"{name}: No active server upgrade.",
+                this
+            );
+
+            return false;
+        }
+
+        if (skipRequestPending || upgradeRequestPending)
+        {
+            Debug.LogWarning(
+                $"{name}: Another request is in progress.",
+                this
+            );
+
+            return false;
+        }
+
+        if (!isActiveAndEnabled)
+            return false;
+
+        if (apiClient == null || gemsManager == null)
+        {
+            Debug.LogError(
+                $"{name}: ApiClient or GemsManager missing.",
+                this
+            );
+
+            return false;
+        }
+
+        if (UpgradeRemainingTime <= 0f)
+        {
+            apiClient.RefreshPlayer();
+            return false;
+        }
+
+        skipRequestPending = true;
+
+        Debug.Log(
+            $"{name}: Sending Gem Skip for {buildingKey}...",
+            this
+        );
+
+        apiClient.RequestBuildingSkip(
+            buildingKey,
+            response =>
+            {
+                skipRequestPending = false;
+
+                // Gems were deducted by the backend.
+                gemsManager.LoadFromServer(
+                    response.gems_remaining
+                );
+
+                // Reload building level and XP from server.
+                apiClient.RefreshPlayer();
+
+                Debug.Log(
+                    $"{name}: Gem Skip approved. " +
+                    $"Spent {response.gems_spent} Gems.",
+                    this
+                );
+            },
+            error =>
+            {
+                skipRequestPending = false;
+
+                Debug.LogWarning(
+                    $"{name}: Gem Skip rejected: {error}",
+                    this
+                );
+
+                apiClient.RefreshPlayer();
+            }
+        );
+
         return true;
     }
 
-    private void CompleteUpgrade()
+    public void LoadFromServer(PlayerBuildingData data)
     {
-        if (!isUpgrading)
+        if (data == null)
+        {
+            Debug.LogError(
+                $"{name}: Null server building data.",
+                this
+            );
+
             return;
+        }
 
-        int completedXP = pendingUpgradeXP;
+        if (data.building_key != buildingKey)
+        {
+            Debug.LogError(
+                $"{name}: Wrong building key: " +
+                data.building_key,
+                this
+            );
 
-        isUpgrading = false;
-        upgradeRemainingTime = 0f;
+            return;
+        }
+
+        if (
+            data.current_level < 1 ||
+            data.current_level > MaxLevel
+        )
+        {
+            Debug.LogError(
+                $"{name}: Invalid server level: " +
+                data.current_level,
+                this
+            );
+
+            return;
+        }
+
+        if (
+            data.is_upgrading &&
+            data.current_level >= MaxLevel
+        )
+        {
+            Debug.LogError(
+                $"{name}: Upgrade beyond maximum level.",
+                this
+            );
+
+            return;
+        }
+
+        bool wasUpgrading = isUpgrading;
+        int previousLevel = currentLevel;
+
+        currentLevel = data.current_level;
+        isUpgrading = data.is_upgrading;
+        hasServerState = true;
+
+        if (!isUpgrading)
+        {
+            skipRequestPending = false;
+        }
+
+        upgradeRemainingTime = isUpgrading
+            ? Mathf.Max(0f, data.upgrade_remaining_seconds)
+            : 0f;
+
         upgradeTotalDuration = 0f;
-        pendingUpgradeXP = 0;
 
-        currentLevel++;
-        ApplyVersion();
-        ApplyLevelStats();
+        if (isUpgrading)
+        {
+            upgradeTotalDuration = Mathf.Max(
+                upgradeRemainingTime,
+                levels[currentLevel].upgradeDuration
+            );
 
-        if (progressionManager != null)
-            progressionManager.AddXP(completedXP);
+            nextServerRefreshTime =
+                Time.unscaledTime + ServerRefreshInterval;
+        }
 
-        Debug.Log(
-            $"{name}: Upgrade completed! New level: {currentLevel}. +{completedXP} XP.",
-            this
-        );
+        if (buildingRepair == null || buildingRepair.IsRepaired)
+        {
+            ApplyVersion();
+            ApplyLevelStats();
+        }
+
+        if (currentLevel != previousLevel)
+        {
+            OnUpgraded?.Invoke(this, currentLevel);
+        }
 
         OnUpgradeTimerChanged?.Invoke(this);
-        OnUpgraded?.Invoke(this, currentLevel);
-        OnUpgradeCompleted?.Invoke(this);
+
+        if (wasUpgrading && !isUpgrading)
+        {
+            OnUpgradeCompleted?.Invoke(this);
+        }
+
+        Debug.Log(
+            $"{name}: Loaded from server. " +
+            $"Key={buildingKey}, " +
+            $"Level={currentLevel}, " +
+            $"Upgrading={isUpgrading}, " +
+            $"Remaining={upgradeRemainingTime:0}s",
+            this
+        );
     }
 
     private void HandleRepaired(BuildingRepair repair)
     {
         ApplyVersion();
+        ApplyLevelStats();
     }
 
     private void ApplyVersion()
@@ -344,7 +611,11 @@ public class BuildingUpgrade : MonoBehaviour
         for (int i = 0; i < levels.Count; i++)
         {
             if (levels[i].version != null)
-                levels[i].version.SetActive(i == currentLevel - 1);
+            {
+                levels[i].version.SetActive(
+                    i == currentLevel - 1
+                );
+            }
         }
     }
 
@@ -381,13 +652,18 @@ public class BuildingUpgrade : MonoBehaviour
     {
         if (!isUpgrading)
         {
-            Debug.Log($"{name}: No upgrade is currently running.", this);
+            Debug.Log(
+                $"{name}: No active upgrade.",
+                this
+            );
+
             return;
         }
 
         Debug.Log(
-            $"{name}: Remaining upgrade time: {UpgradeRemainingTime:0.0}s. " +
-            $"Skip cost: {SkipUpgradeGemCost} Gems.",
+            $"{name}: Remaining: " +
+            $"{UpgradeRemainingTime:0.0}s, " +
+            $"Estimated Gems: {SkipUpgradeGemCost}",
             this
         );
     }
