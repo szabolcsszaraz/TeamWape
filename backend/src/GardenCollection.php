@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/PlayerTransaction.php';
+
 final class GardenCollection
 {
     public static function collect(
@@ -9,9 +11,7 @@ final class GardenCollection
         int $playerId,
         string $gardenKey
     ): bool {
-        $db->beginTransaction();
-
-        try {
+        return PlayerTransaction::run($db, static function () use ($db, $playerId, $gardenKey) {
             $stmt = $db->prepare(
                 'SELECT ingredient_type, production_amount
                  FROM garden_productions
@@ -30,7 +30,6 @@ final class GardenCollection
             $production = $stmt->fetch();
 
             if (!$production) {
-                $db->rollBack();
                 return false;
             }
 
@@ -38,7 +37,6 @@ final class GardenCollection
             $amount = (int) $production['production_amount'];
 
             if ($amount <= 0) {
-                $db->rollBack();
                 return false;
             }
 
@@ -48,7 +46,7 @@ final class GardenCollection
                  VALUES
                     (:player_id, :ingredient_type, :amount)
                  ON DUPLICATE KEY UPDATE
-                    amount = amount + VALUES(amount)'
+                    amount = LEAST(2147483647, amount + VALUES(amount))'
             );
 
             $inventory->execute([
@@ -72,15 +70,7 @@ final class GardenCollection
                 'garden_key' => $gardenKey
             ]);
 
-            $db->commit();
-
             return true;
-        } catch (Throwable $e) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-
-            throw $e;
-        }
+        });
     }
 }
