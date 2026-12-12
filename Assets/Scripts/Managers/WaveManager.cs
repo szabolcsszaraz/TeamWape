@@ -65,7 +65,7 @@ public class WaveManager : MonoBehaviour
             return;
         }
 
-        if (!DayStateManager.Instance.IsActivePhase)
+        if (!DayStateManager.Instance.IsActivePhase || !DayStateManager.Instance.CanPlay)
         {
             Debug.LogWarning(
                 "Cannot start wave during Passive Phase!"
@@ -122,6 +122,11 @@ public class WaveManager : MonoBehaviour
         OnWaveStarted?.Invoke(CurrentWave);
 
         spawnCoroutine = StartCoroutine(SpawnTourists(waveNeedPool));
+    }
+
+    public void LoadFromServer(int completedWave)
+    {
+        CurrentWave = completedWave;
     }
 
     private IEnumerator SpawnTourists(

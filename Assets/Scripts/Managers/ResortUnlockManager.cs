@@ -16,6 +16,7 @@ public class ResortUnlockManager : MonoBehaviour
     [SerializeField] private float currentResortRatingPercent;
 
     private bool refreshPending;
+    private ApiClient apiClient;
 
     public int CurrentResortLevel => currentResortLevel;
     public int LastCompletedWave => lastCompletedWave;
@@ -43,6 +44,7 @@ public class ResortUnlockManager : MonoBehaviour
             return;
         }
 
+        apiClient = FindFirstObjectByType<ApiClient>();
         progressionManager.OnLevelUp += HandleLevelUp;
         performanceTracker.OnWaveResultStored += HandleWaveResultStored;
 
@@ -71,7 +73,9 @@ public class ResortUnlockManager : MonoBehaviour
     private void RefreshProgress()
     {
         int resortLevel = progressionManager.CurrentLevel;
-        int completedWave = performanceTracker.LastWaveResult?.waveNumber ?? 0;
+        int completedWave = apiClient != null
+            ? apiClient.LastCompletedWave
+            : (performanceTracker.LastWaveResult?.waveNumber ?? 0);
         float resortRatingPercent = ratingManager.CurrentRating;
 
         if (resortLevel == currentResortLevel &&
@@ -86,6 +90,12 @@ public class ResortUnlockManager : MonoBehaviour
         currentResortRatingPercent = resortRatingPercent;
 
         OnUnlockProgressChanged?.Invoke();
+    }
+
+    public void RefreshFromServer()
+    {
+        if (isActiveAndEnabled)
+            RefreshProgress();
     }
 
     private void OnDestroy()
