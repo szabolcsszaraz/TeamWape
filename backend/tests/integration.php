@@ -88,8 +88,11 @@ request('/api/player', 401, authenticated: false);
 request('/api/player', 404);
 
 $db = Database::connect();
-expect(PlayerInitialization::create($db), 1, 'Demo player ID');
+passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStatus);
+expect($initStatus, 0, 'Fresh demo initialization succeeds');
+expect(PlayerInitialization::create($db), 2, 'Explicit demo ID preserves automatic IDs');
 $initial = player();
+expect((int) $initial['id'], 1, 'Demo player ID');
 expect((int) $initial['coins'], 2500, 'Initial coins');
 expect(count($initial['inventory']), 5, 'Initial ingredient slots');
 expect(building($initial, 'hotel_01')['current_level'], 1, 'Initial hotel level');
@@ -304,5 +307,9 @@ request('/api/inventory/convert', 200, $conversion);
 $converted = player();
 expect(stock($converted, 0), 10, 'Conversion consumes ingredients once');
 expect((int) $converted['resources'], 155, 'Conversion grants Resources once');
+
+passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStatus);
+expect($initStatus, 0, 'Demo initialization can run twice');
+expect((int) player()['resources'], 155, 'Repeated initialization preserves progress');
 
 echo "Backend integration tests passed.\n";

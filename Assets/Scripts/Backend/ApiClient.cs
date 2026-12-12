@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -255,22 +256,57 @@ public class ApiClient : MonoBehaviour
             RefreshPlayer();
     }
 
-    private bool SetAuthorization(UnityWebRequest request)
+    private bool SetAuthorization(UnityWebRequest request, out string error)
     {
 #if UNITY_EDITOR
         string demoToken = Environment.GetEnvironmentVariable("DEMO_API_TOKEN");
+        if (string.IsNullOrWhiteSpace(demoToken) &&
+            Uri.TryCreate(request.url, UriKind.Absolute, out Uri address) && address.IsLoopback)
+        {
+            demoToken = ReadLocalDemoToken();
+        }
+
         if (string.IsNullOrWhiteSpace(demoToken))
         {
-            Debug.LogError("[API] DEMO_API_TOKEN environment variable is missing.");
+            error = "Missing demo API token. See backend/README.md for local setup.";
             return false;
         }
         request.SetRequestHeader("Authorization", "Bearer " + demoToken);
+        error = null;
         return true;
 #else
-        Debug.LogError("[API] Demo authentication is available only in the Unity Editor.");
+        error = "Demo authentication is available only in the Unity Editor.";
         return false;
 #endif
     }
+
+#if UNITY_EDITOR
+    private static string ReadLocalDemoToken()
+    {
+        string path = Path.Combine(Application.dataPath, "..", "backend", ".env");
+        try
+        {
+            foreach (string line in File.ReadLines(path))
+            {
+                string[] entry = line.Split('=', 2);
+                if (entry.Length == 2 && entry[0].Trim() == "DEMO_API_TOKEN")
+                {
+                    string token = entry[1].Trim();
+                    if (token.Length >= 2 && (token[0] == '"' || token[0] == '\'') &&
+                        token[0] == token[token.Length - 1])
+                    {
+                        token = token.Substring(1, token.Length - 2);
+                    }
+                    return token;
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        return null;
+    }
+#endif
 
     private IEnumerator GetPlayer()
     {
@@ -285,11 +321,7 @@ public class ApiClient : MonoBehaviour
         using (UnityWebRequest request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/player"))
         {
             request.timeout = 10;
-            if (!SetAuthorization(request))
-            {
-                error = "API authentication unavailable";
-            }
-            else
+            if (SetAuthorization(request, out error))
             {
                 yield return request.SendWebRequest();
                 if (request.result == UnityWebRequest.Result.Success)
@@ -702,9 +734,9 @@ public class ApiClient : MonoBehaviour
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", "application/json");
-                if (!SetAuthorization(request))
+                if (!SetAuthorization(request, out error))
                 {
-                    fail?.Invoke("API authentication unavailable", false);
+                    fail?.Invoke(error, false);
                     yield break;
                 }
                 yield return request.SendWebRequest();
