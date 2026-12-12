@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/PlayerInitialization.php';
+
+function expect(mixed $actual, mixed $expected, string $label): void
+{
+    if ($actual !== $expected) {
+        throw new RuntimeException(
+            $label . ': expected ' . var_export($expected, true)
+            . ', got ' . var_export($actual, true)
+        );
+    }
+}
+
+function request(
+    string $path,
+    int $expectedStatus,
+    ?array $payload = null,
+    bool $authenticated = true
+): array {
+    global $baseUrl;
+
+    $headers = ['Accept: application/json'];
+    if ($authenticated) {
+        $headers[] = 'Authorization: Bearer ' . getenv('DEMO_API_TOKEN');
+    }
+    if ($payload !== null) {
+        $headers[] = 'Content-Type: application/json';
+    }
+
+    $body = file_get_contents($baseUrl . $path, false, stream_context_create([
+        'http' => [
+            'method' => $payload === null ? 'GET' : 'POST',
+            'header' => $headers,
+            'content' => $payload === null ? '' : json_encode($payload, JSON_THROW_ON_ERROR),
+            'ignore_errors' => true,
+            'timeout' => 5,
+        ],
+    ]));
+    expect($body === false, false, $path . ' response received');
+    expect((int) explode(' ', $http_response_header[0] ?? '')[1], $expectedStatus, $path . ' status');
+
+    return json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+}
+
+function player(): array
+{
+    return request('/api/player', 200)['player'];
+}
+
+function building(array $player, string $key): array
+{
+    foreach ($player['buildings'] as $building) {
+        if ($building['building_key'] === $key) {
+            return $building;
+        }
+    }
+
+    throw new RuntimeException('Missing player building: ' . $key);
+}
+
+$baseUrl = $argv[1];
+for ($attempt = 0; $attempt < 50; $attempt++) {
+    if (@file_get_contents($baseUrl . '/api/health') !== false) {
+        break;
+    }
+    usleep(100000);
+}
+
+expect(request('/api/health', 200, authenticated: false)['status'], 'ok', 'API health');
+expect(request('/api/health/db', 200, authenticated: false)['database'], 'connected', 'DB health');
+request('/api/player', 401, authenticated: false);
+request('/api/player', 404);
+
+$db = Database::connect();
+expect(PlayerInitialization::create($db), 1, 'Demo player ID');
+$initial = player();
+expect((int) $initial['coins'], 2500, 'Initial coins');
+expect(count($initial['inventory']), 5, 'Initial ingredient slots');
+expect(building($initial, 'hotel_01')['current_level'], 1, 'Initial hotel level');
+
+$pool = ['building_key' => 'pool_01'];
+request('/api/buildings/repair', 400, ['building_key' => 'unknown']);
+request('/api/buildings/repair', 409, $pool);
+expect((int) player()['coins'], 2500, 'Wave-locked repair preserves coins');
+
+// Exercise repair completion with an unlocked test fixture.
+$db->exec("UPDATE building_definitions SET repair_required_completed_waves = 0 WHERE building_key = 'pool_01'");
+expect((int) request('/api/buildings/repair', 200, $pool)['coins_remaining'], 2400, 'Repair deducts coins');
+request('/api/buildings/repair', 409, $pool);
+expect((int) player()['coins'], 2400, 'Duplicate repair preserves coins');
+$db->exec("UPDATE player_buildings SET repair_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND building_key = 'pool_01'");
+
+$completed = player();
+expect(building($completed, 'pool_01')['repair_status'], 'completed', 'Expired repair completes');
+expect((int) $completed['total_xp'], 100, 'Repair grants XP');
+expect((int) player()['total_xp'], 100, 'Repeated reads do not grant more XP');
+
+$db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND building_key = 'hotel_01'");
+expect(building(player(), 'hotel_01')['current_level'], 2, 'Expired upgrade increments level');
+expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do not increment level');
+
+passthru(PHP_BINARY . ' scripts/reset_demo_player.php', $exitStatus);
+expect($exitStatus, 0, 'Demo reset exit status');
+$reset = player();
+expect((int) $reset['coins'], 2500, 'Reset restores coins');
+expect((int) $reset['total_xp'], 0, 'Reset clears XP');
+expect(building($reset, 'hotel_01')['current_level'], 1, 'Reset restores hotel level');
+expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset restores pool state');
+
+echo "Backend integration tests passed.\n";
