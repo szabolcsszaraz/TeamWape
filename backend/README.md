@@ -1,0 +1,102 @@
+# TeamWape backend
+
+## Run the local demo
+
+Install Docker with Compose, OpenSSL, and the Unity Editor version listed in [ProjectVersion.txt](../ProjectSettings/ProjectVersion.txt). Run these commands from the repository root.
+
+```sh
+sh backend/scripts/setup-demo-env.sh
+cd backend
+docker compose up --build --wait
+curl -fsS http://127.0.0.1:8080/api/health/db
+```
+
+The setup script creates `.env` with local database credentials and a demo API token. It reuses any existing file. Compose binds the API to loopback and keeps MariaDB data in its named volume. The API container runs the migrations and creates demo player 1 if it is missing. Starting it again preserves that player's progress.
+
+Open `Assets/Scenes/SampleScene.unity` and enter Play Mode. With the default loopback API URL, the Editor reads the token from `backend/.env`. A `DEMO_API_TOKEN` environment variable takes precedence. The shared demo identity is intended for local Editor use.
+
+Use `docker compose down` from `backend/` to stop the stack. For a fresh rehearsal using the existing database, run `docker compose exec api php scripts/reset_demo_player.php` outside Play Mode. The command replaces demo player 1's progression, inventory, currencies, active production, and building state with demo defaults.
+
+### Use a local PHP installation
+
+If the Docker PHP image is unavailable, the same API can run on a local PHP 8.4 CLI with `pdo_mysql` and a reachable local MariaDB instance. From `backend/`, run the following with the actual MariaDB host and port. Use the same database credentials as the database instance.
+
+```sh
+set -a
+. ./.env
+set +a
+export DB_HOST=127.0.0.1
+export DB_PORT=3306
+php database/migrate.php
+php scripts/init_demo_player.php
+php -S 127.0.0.1:8080 -t public public/index.php
+```
+
+## Architecture and data
+
+Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entry point validates the method, demo authentication, and input. PHP services in [src/](src/) apply the rules and persist state through PDO. Unity uses `GET /api/player` to reconcile balances, progression, buildings, and production. Timer calculations use database UTC timestamps.
+
+| MariaDB table | Stored state |
+| --- | --- |
+| `players` | Coins, Gems, and Resources |
+| `player_progress` | Resort level, XP, rating, current day, and wave checkpoints |
+| `player_wave_results` | Completed wave and day, plus the rewards recorded for each wave |
+| `building_definitions`, `building_levels` | Enabled buildings, repair gates, and level costs, times, rewards, and requirements |
+| `player_buildings` | Building level, repair status, and active repair or upgrade deadline |
+| `player_inventory` | Quantity per ingredient and player |
+| `garden_productions` | Garden and Animal Production levels, current batch, yield, and deadline |
+| `building_action_receipts` | Successful mutation responses by player and request ID, including production and conversion |
+| `schema_migrations` | Applied migration filenames and checksums |
+
+## API
+
+Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Game requests require `Authorization: Bearer <DEMO_API_TOKEN>`. Send POST bodies as `application/json`.
+
+| Method and path | Request fields | Success response |
+| --- | --- | --- |
+| `GET /api/health` | — | `status`, `service` |
+| `GET /api/health/db` | — | `status`, `database` |
+| `GET /api/player` | — | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, and conversion rates |
+| `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
+| `POST /api/buildings/repair` | `building_key`, `request_id` | `status`, `building_key`, `coins_remaining`, `duration_seconds` |
+| `POST /api/buildings/upgrade` | `building_key`, `request_id` | Repair-start fields plus `current_level` and `target_level` |
+| `POST /api/buildings/skip-repair` | `building_key`, `request_id` | `status`, `building_key`, Gems spent and remaining, awarded XP, and current progression |
+| `POST /api/buildings/skip-upgrade` | `building_key`, `request_id` | Skip-repair fields plus `current_level` |
+| `POST /api/production/collect` | `building_key`, `request_id` | `status`. Fetch player state to get inventory and the next batch |
+| `POST /api/production/upgrade` | `building_key`, `request_id` | `status`. Fetch player state to get Coins, the production level, and its timer |
+| `POST /api/inventory/convert` | `ingredient_type` from 0 to 4, `request_id` | `status`. Fetch player state to get inventory and Resources |
+
+For a new action, generate a unique 32-character lowercase hexadecimal `request_id`. On retry, send the same ID with the same action and target. Production and conversion require the ID. Current Unity clients also send it for building actions. Wave retries use the original wave and day numbers. The server replays committed results without charging or rewarding a player again.
+
+Errors return `{"status":"error","message":"..."}`.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 400 | Invalid JSON, fields, or action target |
+| 401 | Demo token missing or rejected |
+| 404 | Unknown route or missing player or building state |
+| 405 | Method is unavailable for that route |
+| 409 | Action conflicts with current state, a requirement, or the request ID |
+| 413 / 415 | Request exceeds the body limit or has the wrong content type |
+| 500 / 503 | API or database error |
+
+## Add a building or migration
+
+1. Choose a stable lowercase key such as `hotel_01`. Use the same key on the Unity building component.
+2. Add a new numbered SQL file under [database/migrations](database/migrations/). Insert the definition and any level rules, including repair and upgrade costs, timers, XP, and requirements. Add rows for existing players when the new building needs initial state. Leave their existing rows intact.
+3. For a producer, add its stable key and recipe sequence in [GardenProgression.php](src/GardenProgression.php) and match the recipe configuration and key in Unity. The server owns duration, cost, and yield.
+4. Keep previously applied migration files unchanged. Apply new files by restarting the API with `docker compose up --build --wait`, or run `php database/migrate.php` with the local database environment.
+5. Exercise the new behavior with the integration runner and in `SampleScene` before merging.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Unity reports a missing demo token | Run the setup script and check that `backend/.env` exists. If Unity was launched with an old `DEMO_API_TOKEN`, remove that override and restart the Editor. |
+| Unity receives HTTP 401 | Check that the backend and Editor use the same local token. Compose reads `.env` from `backend/`. |
+| Unity cannot connect | Run the database health check above. Use `docker compose ps` and `docker compose logs api db` from `backend/` to check startup. Only one local API can listen on port 8080. |
+| Player data is unavailable | Check that the migrations ran and `scripts/init_demo_player.php` completed. Use `docker compose exec api php scripts/init_demo_player.php` to initialize a migrated database. |
+| A migration reports a checksum mismatch | Restore the applied SQL file from Git and put changes in a new numbered migration. |
+| An Editor demo works but a standalone build receives an authentication error | Use the Editor for the current prototype. Standalone player authentication belongs to SCRUM-493. |
+
+Run the backend integration suite with `sh backend/tests/run.sh` from the repository root. It uses a disposable MariaDB container, PHP CLI, and temporary credentials. Set `TEAMWAPE_TEST_DB_IMAGE=mariadb:11.4` if that is the supported image already available locally.
