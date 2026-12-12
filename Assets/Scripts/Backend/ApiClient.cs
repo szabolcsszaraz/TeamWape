@@ -67,6 +67,7 @@ public class PlayerResponse
 public class BuildingUpgradeRequest
 {
     public string building_key;
+    public string request_id;
 }
 
 [Serializable]
@@ -160,9 +161,16 @@ public class ApiClient : MonoBehaviour
     [SerializeField] private string baseUrl = "http://localhost:8080";
 
     private bool playerRequestInProgress;
+    private bool actionRequestInProgress;
     private bool refreshRequested;
+    private bool retryPlayerLoad;
+    private bool retryWave;
+    private float nextRecoveryTime;
     private ServicePerformanceTracker performanceTracker;
     private WaveCompletionRequest pendingWave;
+
+    private const float RecoveryInterval = 5f;
+    private const int MaxActionAttempts = 3;
 
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
@@ -183,12 +191,35 @@ public class ApiClient : MonoBehaviour
 
     public void RefreshPlayer()
     {
-        if (playerRequestInProgress || HasPendingWave)
+        if (playerRequestInProgress || actionRequestInProgress || HasPendingWave)
         {
             refreshRequested = true;
             return;
         }
+        refreshRequested = false;
         StartCoroutine(GetPlayer());
+    }
+
+    private void Update()
+    {
+        if (Time.unscaledTime < nextRecoveryTime || playerRequestInProgress || actionRequestInProgress)
+            return;
+
+        if (retryWave)
+            RetryWaveSave();
+        else if (retryPlayerLoad && !HasPendingWave)
+            RefreshPlayer();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus || !IsPlayerLoaded)
+            return;
+
+        if (HasPendingWave && retryWave)
+            RetryWaveSave();
+        else
+            RefreshPlayer();
     }
 
     private bool SetAuthorization(UnityWebRequest request)
@@ -210,14 +241,22 @@ public class ApiClient : MonoBehaviour
 
     private IEnumerator GetPlayer()
     {
+        bool recovering = retryPlayerLoad;
+        retryPlayerLoad = false;
         playerRequestInProgress = true;
         if (!IsPlayerLoaded)
             SetProgressStatus("Loading player...");
 
+        string error = null;
+        bool retryable = false;
         using (UnityWebRequest request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/player"))
         {
             request.timeout = 10;
-            if (SetAuthorization(request))
+            if (!SetAuthorization(request))
+            {
+                error = "API authentication unavailable";
+            }
+            else
             {
                 yield return request.SendWebRequest();
                 if (request.result == UnityWebRequest.Result.Success)
@@ -225,31 +264,53 @@ public class ApiClient : MonoBehaviour
                     try
                     {
                         PlayerResponse result = JsonUtility.FromJson<PlayerResponse>(request.downloadHandler.text);
-                        if (result != null && result.status == "ok" && result.player != null)
+                        if (result != null && result.status == "ok" && IsValidSnapshot(result.player))
                             ApplyPlayer(result.player);
                         else
-                            Debug.LogError("[API] Invalid player response.");
+                        {
+                            error = "Invalid player response";
+                            retryable = true;
+                        }
                     }
                     catch (Exception e)
                     {
-                        Debug.LogError("[API] Could not process player data: " + e.Message);
+                        error = "Could not read player data";
+                        retryable = true;
+                        Debug.LogWarning("[API] " + e.Message);
                     }
                 }
                 else
                 {
-                    Debug.LogError("[API] Player request failed: " + ReadApiError(request));
+                    error = ReadApiError(request);
+                    retryable = IsTransientFailure(request);
                 }
             }
         }
         playerRequestInProgress = false;
-        if (!IsPlayerLoaded)
-            SetProgressStatus("Player load failed. Press End Day to retry.");
-
-        if (refreshRequested && !HasPendingWave)
+        if (error != null)
         {
             refreshRequested = false;
-            RefreshPlayer();
+            retryPlayerLoad = retryable;
+            nextRecoveryTime = Time.unscaledTime + RecoveryInterval;
+            SetProgressStatus(retryable ? "Player sync unavailable. Reconnecting..." : error);
+            Debug.LogWarning("[API] Player sync failed: " + error);
         }
+        else
+        {
+            if (recovering && !HasPendingWave)
+                SetProgressStatus(null);
+            if (refreshRequested && !HasPendingWave)
+                RefreshPlayer();
+        }
+    }
+
+    private static bool IsValidSnapshot(PlayerData player)
+    {
+        return player != null && player.id > 0 && player.resort_level > 0 && player.current_day > 0 &&
+            player.coins >= 0 && player.gems >= 0 && player.resources >= 0 &&
+            player.current_xp >= 0 && player.total_xp >= player.current_xp &&
+            player.last_completed_wave >= 0 && player.resort_rating >= 0f && player.resort_rating <= 100f &&
+            player.inventory != null && player.buildings != null;
     }
 
     private void ApplyPlayer(PlayerData player)
@@ -263,20 +324,31 @@ public class ApiClient : MonoBehaviour
         if (coins != null) coins.LoadFromServer(player.coins);
         PlayerGemsManager gems = FindFirstObjectByType<PlayerGemsManager>();
         if (gems != null) gems.LoadFromServer(player.gems);
-        PlayerResourcesManager resources = FindFirstObjectByType<PlayerResourcesManager>();
-        if (resources != null) resources.LoadFromServer(player.resources);
-        PlayerIngredientInventory inventory = PlayerIngredientInventory.Instance;
-        if (inventory != null) inventory.LoadFromServer(player.inventory);
         FindFirstObjectByType<ResortRatingManager>()?.LoadFromServer(player.resort_rating);
         FindFirstObjectByType<ResortUnlockManager>()?.RefreshFromServer();
 
         LoadBuildings(player.buildings);
         if (!IsPlayerLoaded)
         {
+            // Production and conversion still make local changes during this session.
+            FindFirstObjectByType<PlayerResourcesManager>()?.LoadFromServer(player.resources);
+            PlayerIngredientInventory.Instance?.LoadFromServer(player.inventory);
             WaveManager.Instance?.LoadFromServer(LastCompletedWave);
             DayStateManager.Instance?.LoadFromServer(player.current_day);
             IsPlayerLoaded = true;
             SetProgressStatus(null);
+        }
+        else
+        {
+            WaveManager wave = WaveManager.Instance;
+            DayStateManager day = DayStateManager.Instance;
+            if (!HasPendingWave && wave != null && !wave.IsWaveActive && day != null &&
+                day.IsActivePhase && LastCompletedWave > wave.CurrentWave)
+            {
+                wave.LoadFromServer(LastCompletedWave);
+                if (player.current_day > day.CurrentDay)
+                    day.LoadFromServer(player.current_day);
+            }
         }
         Debug.Log("[API] Player data loaded successfully.");
     }
@@ -310,6 +382,7 @@ public class ApiClient : MonoBehaviour
         if (!HasPendingWave || IsWaveSaving)
             return;
 
+        retryWave = false;
         IsWaveSaving = true;
         SetProgressStatus("Saving wave...");
         StartCoroutine(SaveWave(pendingWave));
@@ -317,16 +390,26 @@ public class ApiClient : MonoBehaviour
 
     private IEnumerator SaveWave(WaveCompletionRequest wave)
     {
-        while (playerRequestInProgress)
+        while (playerRequestInProgress || actionRequestInProgress)
             yield return null;
 
-        yield return SendAction<WaveCompletionResponse>(
-            "/api/waves/complete",
-            JsonUtility.ToJson(wave),
-            (_, response) => response.status == "ok" && response.wave_number == wave.wave_number,
-            ApplyWaveCompletion,
-            HandleWaveSaveError
-        );
+        actionRequestInProgress = true;
+        try
+        {
+            yield return SendAction<WaveCompletionResponse>(
+                "/api/waves/complete",
+                JsonUtility.ToJson(wave),
+                (_, response) => response.status == "ok" && response.wave_number == wave.wave_number,
+                ApplyWaveCompletion,
+                HandleWaveSaveError
+            );
+        }
+        finally
+        {
+            actionRequestInProgress = false;
+        }
+        if (!HasPendingWave)
+            RefreshPlayer();
     }
 
     private void ApplyWaveCompletion(WaveCompletionResponse result)
@@ -342,15 +425,16 @@ public class ApiClient : MonoBehaviour
         IsWaveSaving = false;
         SetProgressStatus(null);
         OnWaveSaved?.Invoke(result);
-
-        refreshRequested = false;
-        RefreshPlayer();
     }
 
-    private void HandleWaveSaveError(string error)
+    private void HandleWaveSaveError(string error, bool retryable)
     {
         IsWaveSaving = false;
-        SetProgressStatus("Wave save failed. Press Next Day to retry.");
+        retryWave = retryable;
+        nextRecoveryTime = Time.unscaledTime + RecoveryInterval;
+        SetProgressStatus(retryable
+            ? "Wave save interrupted. Reconnecting..."
+            : "Wave save failed. Press Next Day to retry.");
         Debug.LogWarning("[API] Wave save failed: " + error);
     }
 
@@ -450,54 +534,124 @@ public class ApiClient : MonoBehaviour
             fail?.Invoke("Building key is missing");
             return;
         }
-        string body = JsonUtility.ToJson(new BuildingUpgradeRequest { building_key = key });
-        StartCoroutine(SendAction(endpoint, body, (json, _) =>
+        string body = JsonUtility.ToJson(new BuildingUpgradeRequest
         {
-            ApiActionStatus status = JsonUtility.FromJson<ApiActionStatus>(json);
-            return status != null && status.status == "ok" && status.building_key == key;
-        }, ok, fail));
+            building_key = key,
+            request_id = Guid.NewGuid().ToString("N"),
+        });
+        StartCoroutine(SaveBuildingAction(endpoint, key, body, ok, fail));
+    }
+
+    private IEnumerator SaveBuildingAction<T>(string endpoint, string key, string body, Action<T> ok, Action<string> fail)
+        where T : class
+    {
+        while (playerRequestInProgress || actionRequestInProgress)
+            yield return null;
+
+        if (HasPendingWave)
+        {
+            fail?.Invoke("Finish saving the wave before changing a building");
+            yield break;
+        }
+
+        actionRequestInProgress = true;
+        bool needsReconciliation = false;
+        SetProgressStatus("Saving building action...");
+        try
+        {
+            yield return SendAction<T>(endpoint, body, (json, _) =>
+            {
+                ApiActionStatus status = JsonUtility.FromJson<ApiActionStatus>(json);
+                return status != null && status.status == "ok" && status.building_key == key;
+            }, result =>
+            {
+                SetProgressStatus(null);
+                ok?.Invoke(result);
+            }, (error, retryable) =>
+            {
+                needsReconciliation = retryable;
+                SetProgressStatus(retryable ? "Building action interrupted. Checking player state..." : error);
+                fail?.Invoke(error);
+            });
+        }
+        finally
+        {
+            actionRequestInProgress = false;
+        }
+
+        // A replayed receipt describes the original operation. Always fetch current balances and timers.
+        if (needsReconciliation)
+            retryPlayerLoad = true;
+        RefreshPlayer();
     }
 
     private IEnumerator SendAction<T>(string endpoint, string body, Func<string, T, bool> isValid,
-        Action<T> ok, Action<string> fail)
+        Action<T> ok, Action<string, bool> fail)
         where T : class
     {
-        using (UnityWebRequest request = new UnityWebRequest(baseUrl.TrimEnd('/') + endpoint, "POST"))
+        for (int attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
-            request.timeout = 10;
-            request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
-            request.downloadHandler = new DownloadHandlerBuffer();
-            request.SetRequestHeader("Content-Type", "application/json");
-            if (!SetAuthorization(request))
+            string error;
+            bool retryable;
+            using (UnityWebRequest request = new UnityWebRequest(baseUrl.TrimEnd('/') + endpoint, "POST"))
             {
-                fail?.Invoke("API authentication unavailable");
-                yield break;
-            }
-            yield return request.SendWebRequest();
-            if (request.result != UnityWebRequest.Result.Success)
-            {
-                fail?.Invoke(ReadApiError(request));
-                yield break;
-            }
-            T result;
-            try
-            {
-                string json = request.downloadHandler.text;
-                result = JsonUtility.FromJson<T>(json);
-                if (result == null || !isValid(json, result))
+                request.timeout = 10;
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                if (!SetAuthorization(request))
                 {
-                    fail?.Invoke("Invalid API response");
+                    fail?.Invoke("API authentication unavailable", false);
                     yield break;
                 }
+                yield return request.SendWebRequest();
+
+                if (request.result == UnityWebRequest.Result.Success)
+                {
+                    T result = ParseActionResponse(request.downloadHandler.text, isValid);
+                    if (result != null)
+                    {
+                        ok?.Invoke(result);
+                        yield break;
+                    }
+                    error = "Invalid API response";
+                    retryable = true;
+                }
+                else
+                {
+                    error = ReadApiError(request);
+                    retryable = IsTransientFailure(request);
+                }
             }
-            catch (Exception e)
+
+            if (!retryable || attempt == MaxActionAttempts)
             {
-                Debug.LogError("[API] Invalid action response: " + e.Message);
-                fail?.Invoke("Invalid API response");
+                fail?.Invoke(error, retryable);
                 yield break;
             }
-            ok?.Invoke(result);
+            yield return new WaitForSecondsRealtime(attempt);
         }
+    }
+
+    private static T ParseActionResponse<T>(string json, Func<string, T, bool> isValid) where T : class
+    {
+        try
+        {
+            T response = JsonUtility.FromJson<T>(json);
+            return response != null && isValid(json, response) ? response : null;
+        }
+        catch (Exception error)
+        {
+            Debug.LogWarning("[API] Invalid action response: " + error.Message);
+            return null;
+        }
+    }
+
+    private static bool IsTransientFailure(UnityWebRequest request)
+    {
+        return request.result == UnityWebRequest.Result.ConnectionError ||
+            request.result == UnityWebRequest.Result.DataProcessingError ||
+            request.responseCode == 408 || request.responseCode == 429 || request.responseCode >= 500;
     }
 
     private static string ReadApiError(UnityWebRequest request)
