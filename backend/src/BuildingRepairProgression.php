@@ -3,10 +3,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/ResortProgression.php';
+require_once __DIR__ . '/BuildingCatalog.php';
 
 final class BuildingRepairProgression
 {
-    private static function rules(string $buildingKey): array
+    private static function rules(PDO $db, string $buildingKey): array
     {
         $config = BuildingCatalog::all($db);
         if (!isset($config[$buildingKey])) {
@@ -67,7 +68,7 @@ final class BuildingRepairProgression
 
     public static function startRepair(PDO $db, int $playerId, string $buildingKey): array
     {
-        $rules = self::rules($buildingKey);
+        $rules = self::rules($db, $buildingKey);
         $db->beginTransaction();
         try {
             $player = self::lockPlayer($db, $playerId);
@@ -110,7 +111,7 @@ final class BuildingRepairProgression
 
     public static function skipRepairWithGems(PDO $db, int $playerId, string $buildingKey): array
     {
-        $rules = self::rules($buildingKey);
+        $rules = self::rules($db, $buildingKey);
         $db->beginTransaction();
         try {
             $player = self::lockPlayer($db, $playerId);

@@ -7,6 +7,35 @@ require_once __DIR__ . '/ResortProgression.php';
 
 final class BuildingProgression
 {
+    public static function completeFinishedUpgrades(PDO $db, int $playerId): int
+    {
+        $db->beginTransaction();
+
+        try {
+            self::lockPlayer($db, $playerId);
+            self::lockProgress($db, $playerId);
+
+            $stmt = $db->prepare(
+                'UPDATE player_buildings
+                 SET current_level = current_level + 1,
+                     upgrade_ends_at = NULL
+                 WHERE player_id = :id
+                   AND upgrade_ends_at <= UTC_TIMESTAMP(6)'
+            );
+            $stmt->execute(['id' => $playerId]);
+
+            $completed = $stmt->rowCount();
+            $db->commit();
+
+            return $completed;
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     private static function rules(PDO $db, string $buildingKey): array
     {
         $config = BuildingCatalog::all($db);
