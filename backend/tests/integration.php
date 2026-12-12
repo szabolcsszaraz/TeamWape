@@ -82,6 +82,8 @@ $initial = player();
 expect((int) $initial['coins'], 2500, 'Initial coins');
 expect(count($initial['inventory']), 5, 'Initial ingredient slots');
 expect(building($initial, 'hotel_01')['current_level'], 1, 'Initial hotel level');
+expect(building($initial, 'hotel_01')['next_upgrade_rules']['cost'], 1000, 'Catalog upgrade cost returned');
+expect(building($initial, 'pool_01')['repair_rules']['required_completed_waves'], 3, 'Catalog repair requirement returned');
 
 $pool = ['building_key' => 'pool_01'];
 request('/api/buildings/repair', 400, ['building_key' => 'unknown']);
@@ -100,9 +102,44 @@ expect(building($completed, 'pool_01')['repair_status'], 'completed', 'Expired r
 expect((int) $completed['total_xp'], 100, 'Repair grants XP');
 expect((int) player()['total_xp'], 100, 'Repeated reads do not grant more XP');
 
+$hotel = ['building_key' => 'hotel_01'];
+request('/api/buildings/upgrade', 409, $hotel);
+expect((int) player()['coins'], 2400, 'Level requirement preserves Coins');
+$db->exec('UPDATE player_progress SET resort_level = 3 WHERE player_id = 1');
+expect(request('/api/buildings/upgrade', 200, $hotel)['coins_remaining'], 1400, 'Starting upgrade deducts Coins');
+request('/api/buildings/upgrade', 409, $hotel);
+expect((int) player()['coins'], 1400, 'Duplicate upgrade preserves Coins');
+$pendingHotel = building(player(), 'hotel_01');
+expect($pendingHotel['is_upgrading'], true, 'Ongoing upgrade can be restored');
+expect($pendingHotel['current_level'], 1, 'Upgrade does not change level before completion');
+expect($pendingHotel['upgrade_remaining_seconds'] > 0, true, 'Remaining upgrade duration restored');
+
+request('/api/buildings/skip-upgrade', 409, $hotel);
+expect((int) player()['gems'], 0, 'Insufficient Gems does not charge');
+$db->exec('UPDATE players SET gems = 10 WHERE id = 1');
 $db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND building_key = 'hotel_01'");
+request('/api/buildings/skip-upgrade', 409, $hotel);
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Expired upgrade increments level');
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do not increment level');
+expect(building(player(), 'hotel_01')['next_upgrade_rules'], null, 'Max-level building has no next upgrade');
+expect((int) player()['total_xp'], 600, 'Expired upgrade grants XP once');
+expect((int) player()['gems'], 10, 'Expired upgrade does not charge Gems');
+request('/api/buildings/upgrade', 409, $hotel);
+
+$db->exec("UPDATE player_buildings SET current_level = 1 WHERE player_id = 1 AND building_key = 'hotel_01'");
+$db->exec('UPDATE players SET coins = 999 WHERE id = 1');
+request('/api/buildings/upgrade', 409, $hotel);
+expect((int) player()['coins'], 999, 'Insufficient Coins does not charge');
+$db->exec('UPDATE players SET coins = 1000 WHERE id = 1');
+request('/api/buildings/upgrade', 200, $hotel);
+$db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) + INTERVAL 15 SECOND WHERE player_id = 1 AND building_key = 'hotel_01'");
+$skip = request('/api/buildings/skip-upgrade', 200, $hotel);
+expect($skip['gems_spent'], 2, 'Gem Skip rounds remaining upgrade time up');
+expect($skip['gems_remaining'], 8, 'Upgrade skip deducts Gems');
+expect($skip['xp_reward'], 500, 'Upgrade skip grants configured XP');
+request('/api/buildings/skip-upgrade', 409, $hotel);
+expect((int) player()['total_xp'], 1100, 'Upgrade skip grants XP once');
+expect((int) player()['gems'], 8, 'Upgrade skip deducts Gems once');
 
 $db->beginTransaction();
 expect(WaveProgression::recordCompletion($db, 1, 1, 2), true, 'First wave recorded');
@@ -176,6 +213,17 @@ for ($number = 2; $number <= 3; $number++) {
     expect($emptyReward['xp_awarded'], 50, 'Empty wave grants base XP');
 }
 expect(request('/api/buildings/repair', 200, $pool)['coins_remaining'], 2437, 'Third wave unlocks pool repair');
+$pendingPool = building(player(), 'pool_01');
+expect($pendingPool['is_repairing'], true, 'Ongoing repair can be restored');
+expect($pendingPool['repair_remaining_seconds'] > 0, true, 'Remaining repair duration restored');
+$db->exec("UPDATE player_buildings SET repair_ends_at = UTC_TIMESTAMP(6) + INTERVAL 15 SECOND WHERE player_id = 1 AND building_key = 'pool_01'");
+$repairSkip = request('/api/buildings/skip-repair', 200, $pool);
+expect($repairSkip['gems_spent'], 2, 'Repair skip rounds remaining time up');
+expect($repairSkip['gems_remaining'], 998, 'Repair skip deducts Gems');
+expect($repairSkip['xp_reward'], 100, 'Repair skip grants configured XP');
+request('/api/buildings/skip-repair', 409, $pool);
+expect((int) player()['total_xp'], 280, 'Repair skip grants XP once');
+expect((int) player()['gems'], 998, 'Repair skip deducts Gems once');
 request('/api/buildings/repair', 409, ['building_key' => 'bungalow_01']);
 
 echo "Backend integration tests passed.\n";
