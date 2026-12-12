@@ -112,7 +112,7 @@ final class BuildingProgression
         int $playerId
     ): array {
         $stmt = $db->prepare(
-            'SELECT resort_level, current_xp, total_xp
+            'SELECT resort_level, current_xp, total_xp, last_completed_wave
              FROM player_progress
              WHERE player_id = :id
              FOR UPDATE'
@@ -242,11 +242,9 @@ final class BuildingProgression
                 );
             }
 
-            // Wave progression is not server-verified yet.
-            // Do not allow the client to bypass this requirement.
-            if ($rules['required_completed_waves'] > 0) {
+            if ((int) $progress['last_completed_wave'] < $rules['required_completed_waves']) {
                 throw new DomainException(
-                    'Wave requirement is not yet server-verifiable'
+                    'Wave requirement not met'
                 );
             }
 

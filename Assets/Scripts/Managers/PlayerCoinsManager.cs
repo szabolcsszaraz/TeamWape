@@ -51,7 +51,8 @@ public class PlayerCoinsManager : MonoBehaviour
             return;
         }
 
-        rewardManager.OnRewardCalculated += HandleRewardCalculated;
+        if (FindFirstObjectByType<ApiClient>() == null)
+            rewardManager.OnRewardCalculated += HandleRewardCalculated;
 
         UpdateCoinsUI();
 

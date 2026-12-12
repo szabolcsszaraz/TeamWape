@@ -1,0 +1,6 @@
+ALTER TABLE player_wave_results
+    ADD COLUMN coins_awarded INT UNSIGNED NOT NULL DEFAULT 0,
+    ADD COLUMN xp_awarded INT UNSIGNED NOT NULL DEFAULT 0;
+
+ALTER TABLE player_progress
+    ADD COLUMN resort_rating DECIMAL(8,5) NOT NULL DEFAULT 50;

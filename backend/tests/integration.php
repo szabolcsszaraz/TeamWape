@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PlayerInitialization.php';
+require_once __DIR__ . '/../src/WaveProgression.php';
 
 function expect(mixed $actual, mixed $expected, string $label): void
 {
@@ -103,6 +104,29 @@ $db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) WHERE 
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Expired upgrade increments level');
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do not increment level');
 
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), true, 'First wave recorded');
+$db->rollBack();
+expect((int) player()['last_completed_wave'], 0, 'Rollback clears progress');
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Rollback clears wave result');
+
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), true, 'Retried wave recorded');
+$db->commit();
+expect((int) player()['last_completed_wave'], 1, 'Player API returns completed wave');
+
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), false, 'Duplicate wave ignored');
+try {
+    WaveProgression::recordCompletion($db, 1, 3, 3);
+    throw new RuntimeException('Out-of-order wave was accepted');
+} catch (DomainException $error) {
+    expect($error->getMessage(), 'Wave is out of order', 'Out-of-order wave rejected');
+}
+$db->commit();
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 1, 'Only one wave stored');
+expect((int) $db->query('SELECT day_number FROM player_wave_results WHERE player_id = 1 AND wave_number = 1')->fetchColumn(), 2, 'Wave day persisted');
+
 passthru(PHP_BINARY . ' scripts/reset_demo_player.php', $exitStatus);
 expect($exitStatus, 0, 'Demo reset exit status');
 $reset = player();
@@ -110,5 +134,48 @@ expect((int) $reset['coins'], 2500, 'Reset restores coins');
 expect((int) $reset['total_xp'], 0, 'Reset clears XP');
 expect(building($reset, 'hotel_01')['current_level'], 1, 'Reset restores hotel level');
 expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset restores pool state');
+expect((int) $reset['last_completed_wave'], 0, 'Reset clears wave progress');
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Reset clears saved waves');
+
+$wave = [
+    'wave_number' => 1,
+    'day_number' => 1,
+    'total_requests' => 8,
+    'successful_requests' => 6,
+    'performance' => 60.0,
+];
+request('/api/waves/complete', 401, $wave, authenticated: false);
+request('/api/waves/complete', 400, array_replace($wave, ['successful_requests' => 9]));
+request('/api/waves/complete', 400, array_replace($wave, ['performance' => 90]));
+request('/api/waves/complete', 409, array_replace($wave, ['wave_number' => 2]));
+expect((int) player()['coins'], 2500, 'Rejected waves preserve coins');
+
+$reward = request('/api/waves/complete', 200, $wave);
+expect($reward['coins_awarded'], 37, 'Coin reward uses performance and rating');
+expect($reward['xp_awarded'], 80, 'XP reward uses served requests');
+expect($reward['resort_rating'], 53, 'Rating follows wave performance');
+expect(request('/api/waves/complete', 200, $wave), $reward, 'Retry returns original rewards');
+request('/api/waves/complete', 409, array_replace($wave, ['day_number' => 2]));
+request('/api/waves/complete', 409, array_replace($wave, ['wave_number' => 2]));
+
+$savedPlayer = player();
+expect((int) $savedPlayer['coins'], 2537, 'Wave balance persisted once');
+expect((int) $savedPlayer['total_xp'], 80, 'Wave XP persisted once');
+expect((int) $savedPlayer['current_day'], 2, 'Restart resumes on the next day');
+expect((int) $savedPlayer['last_completed_wave'], 1, 'Wave completion persisted');
+
+$db->exec("UPDATE building_definitions SET repair_required_completed_waves = 3 WHERE building_key = 'pool_01'");
+request('/api/buildings/repair', 409, $pool);
+for ($number = 2; $number <= 3; $number++) {
+    $emptyWave = [
+        'wave_number' => $number, 'day_number' => $number,
+        'total_requests' => 0, 'successful_requests' => 0, 'performance' => 0,
+    ];
+    $emptyReward = request('/api/waves/complete', 200, $emptyWave);
+    expect($emptyReward['coins_awarded'], 0, 'Empty wave grants no coins');
+    expect($emptyReward['xp_awarded'], 50, 'Empty wave grants base XP');
+}
+expect(request('/api/buildings/repair', 200, $pool)['coins_remaining'], 2437, 'Third wave unlocks pool repair');
+request('/api/buildings/repair', 409, ['building_key' => 'bungalow_01']);
 
 echo "Backend integration tests passed.\n";

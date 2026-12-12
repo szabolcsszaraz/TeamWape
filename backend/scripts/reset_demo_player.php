@@ -35,6 +35,7 @@ try {
          SET resort_level = 1,
              current_xp = 0,
              total_xp = 0,
+             resort_rating = 50,
              current_day = 1,
              day_phase = 'day',
              last_completed_wave = 0,
@@ -45,6 +46,9 @@ try {
     $stmt->execute([
         'player_id' => $playerId
     ]);
+
+    $stmt = $db->prepare('DELETE FROM player_wave_results WHERE player_id = :player_id');
+    $stmt->execute(['player_id' => $playerId]);
 
     // Reset inventory.
     $stmt = $db->prepare(

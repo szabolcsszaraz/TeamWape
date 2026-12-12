@@ -78,8 +78,11 @@ public class WaveRewardManager : MonoBehaviour
             return;
         }
 
-        performanceTracker.OnWaveResultStored += HandleWaveResultStored;
-        ratingManager.OnRatingChanged += HandleRatingChanged;
+        if (FindFirstObjectByType<ApiClient>() == null)
+        {
+            performanceTracker.OnWaveResultStored += HandleWaveResultStored;
+            ratingManager.OnRatingChanged += HandleRatingChanged;
+        }
 
         Debug.Log(
             "WaveRewardManager: Connected to performance and rating managers."
