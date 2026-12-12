@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/BuildingCatalog.php';
+require_once __DIR__ . '/PlayerTransaction.php';
 require_once __DIR__ . '/ResortProgression.php';
 
 final class BuildingProgression
@@ -11,8 +12,7 @@ final class BuildingProgression
     {
         $definition = BuildingCatalog::one($db, $buildingKey);
 
-        $db->beginTransaction();
-        try {
+        return PlayerTransaction::run($db, static function () use ($db, $playerId, $buildingKey, $definition) {
             [$player, $progress] = self::lockPlayerAndProgress($db, $playerId);
             $building = self::lockBuilding($db, $playerId, $buildingKey);
             $currentLevel = (int) $building['current_level'];
@@ -45,7 +45,6 @@ final class BuildingProgression
             $stmt->bindValue(':id', (int) $building['id'], PDO::PARAM_INT);
             $stmt->execute();
 
-            $db->commit();
             return [
                 'status' => 'ok',
                 'building_key' => $buildingKey,
@@ -54,20 +53,14 @@ final class BuildingProgression
                 'target_level' => $targetLevel,
                 'duration_seconds' => $rules['duration_seconds'],
             ];
-        } catch (Throwable $error) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-            throw $error;
-        }
+        });
     }
 
     public static function skipUpgradeWithGems(PDO $db, int $playerId, string $buildingKey): array
     {
         $definition = BuildingCatalog::one($db, $buildingKey);
 
-        $db->beginTransaction();
-        try {
+        return PlayerTransaction::run($db, static function () use ($db, $playerId, $buildingKey, $definition) {
             [$player, $progress] = self::lockPlayerAndProgress($db, $playerId);
             $building = self::lockBuilding($db, $playerId, $buildingKey);
             if ($building['upgrade_ends_at'] === null) {
@@ -94,7 +87,6 @@ final class BuildingProgression
             self::finishBuilding($db, (int) $building['id']);
             $progress = self::saveXP($db, $playerId, $progress, $rules['xp_reward']);
 
-            $db->commit();
             return array_merge([
                 'status' => 'ok',
                 'building_key' => $buildingKey,
@@ -103,18 +95,12 @@ final class BuildingProgression
                 'gems_remaining' => $balance,
                 'xp_reward' => $rules['xp_reward'],
             ], $progress);
-        } catch (Throwable $error) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-            throw $error;
-        }
+        });
     }
 
     public static function completeFinishedUpgrades(PDO $db, int $playerId): int
     {
-        $db->beginTransaction();
-        try {
+        return PlayerTransaction::run($db, static function () use ($db, $playerId) {
             [, $progress] = self::lockPlayerAndProgress($db, $playerId);
             $stmt = $db->prepare(
                 'SELECT id, building_key, current_level
@@ -138,14 +124,8 @@ final class BuildingProgression
                 self::saveXP($db, $playerId, $progress, $xp);
             }
 
-            $db->commit();
             return count($buildings);
-        } catch (Throwable $error) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-            throw $error;
-        }
+        });
     }
 
     private static function upgradeRules(array $definition, int $targetLevel): array

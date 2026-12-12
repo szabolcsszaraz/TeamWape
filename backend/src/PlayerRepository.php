@@ -5,12 +5,18 @@ declare(strict_types=1);
 require_once __DIR__ . '/BuildingProgression.php';
 require_once __DIR__ . '/BuildingRepairProgression.php';
 require_once __DIR__ . '/BuildingCatalog.php';
+require_once __DIR__ . '/PlayerTransaction.php';
 
 final class PlayerRepository
 {
     public static function findById(PDO $db, int $playerId): ?array
     {
-        $stmt = $db->prepare('SELECT id FROM players WHERE id=:id');
+        return PlayerTransaction::run($db, static fn() => self::readSnapshot($db, $playerId));
+    }
+
+    private static function readSnapshot(PDO $db, int $playerId): ?array
+    {
+        $stmt = $db->prepare('SELECT id FROM players WHERE id=:id FOR UPDATE');
         $stmt->execute(['id'=>$playerId]);
         if (!$stmt->fetch()) return null;
 
