@@ -13,6 +13,17 @@ public class PlayerInventoryData
 }
 
 [Serializable]
+public class BuildingActionRules
+{
+    public int cost;
+    public int duration_seconds;
+    public int xp_reward;
+    public int required_resort_level;
+    public int required_completed_waves;
+    public int seconds_per_gem;
+}
+
+[Serializable]
 public class PlayerBuildingData
 {
     public string building_key;
@@ -24,6 +35,8 @@ public class PlayerBuildingData
     public int upgrade_remaining_seconds;
     public bool is_repairing;
     public bool is_upgrading;
+    public BuildingActionRules repair_rules;
+    public BuildingActionRules next_upgrade_rules;
 }
 
 [Serializable]
