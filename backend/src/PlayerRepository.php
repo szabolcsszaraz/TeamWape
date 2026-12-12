@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/BuildingProgression.php';
 require_once __DIR__ . '/BuildingRepairProgression.php';
+require_once __DIR__ . '/BuildingCatalog.php';
 
 final class PlayerRepository
 {
@@ -37,12 +38,16 @@ final class PlayerRepository
         $stmt = $db->prepare("SELECT building_key, current_level, repair_status, repair_ends_at, upgrade_ends_at, CASE WHEN repair_ends_at IS NULL THEN 0 ELSE GREATEST(0, CEILING(TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), repair_ends_at)/1000000)) END AS repair_remaining_seconds, CASE WHEN upgrade_ends_at IS NULL THEN 0 ELSE GREATEST(0, CEILING(TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), upgrade_ends_at)/1000000)) END AS upgrade_remaining_seconds FROM player_buildings WHERE player_id=:id ORDER BY building_key");
         $stmt->execute(['id'=>$playerId]);
         $buildings = $stmt->fetchAll();
+        $catalog = BuildingCatalog::all($db);
         foreach ($buildings as &$b) {
             $b['current_level'] = (int) $b['current_level'];
             $b['repair_remaining_seconds'] = (int) $b['repair_remaining_seconds'];
             $b['upgrade_remaining_seconds'] = (int) $b['upgrade_remaining_seconds'];
             $b['is_repairing'] = $b['repair_status'] === 'in_progress' && $b['repair_ends_at'] !== null;
             $b['is_upgrading'] = $b['upgrade_ends_at'] !== null;
+            $definition = $catalog[$b['building_key']] ?? [];
+            $b['repair_rules'] = $definition['repair'] ?? null;
+            $b['next_upgrade_rules'] = $definition[$b['current_level'] + 1] ?? null;
         }
         unset($b);
         $player['buildings'] = $buildings;

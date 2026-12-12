@@ -57,6 +57,7 @@ public class BuildingUpgrade : MonoBehaviour
     private ApiClient apiClient;
 
     private bool hasServerState;
+    private BuildingActionRules nextUpgradeRules;
     private bool upgradeRequestPending;
     private bool skipRequestPending;
 
@@ -104,14 +105,14 @@ public class BuildingUpgrade : MonoBehaviour
             ? CalculateGemCost(UpgradeRemainingTime)
             : 0;
 
-    public float SecondsPerGem => secondsPerGem;
+    public float SecondsPerGem => nextUpgradeRules?.seconds_per_gem ?? secondsPerGem;
 
     public int MinimumRequiredResortLevel =>
-        levelRequirements != null
+        nextUpgradeRules?.required_resort_level ?? (levelRequirements != null
             ? levelRequirements.GetMinimumUpgradeResortLevel(
                 currentLevel + 1
             )
-            : 1;
+            : 1);
 
     public bool MeetsResortLevelRequirement =>
         MinimumRequiredResortLevel <= 1 ||
@@ -123,6 +124,7 @@ public class BuildingUpgrade : MonoBehaviour
 
     public bool CanUpgrade =>
         hasServerState &&
+        nextUpgradeRules != null &&
         !upgradeRequestPending &&
         !skipRequestPending &&
         !isUpgrading &&
@@ -130,16 +132,16 @@ public class BuildingUpgrade : MonoBehaviour
         (buildingRepair == null || buildingRepair.IsRepaired);
 
     public int NextLevelCost =>
-        CanUpgrade ? levels[currentLevel].cost : 0;
+        CanUpgrade ? nextUpgradeRules.cost : 0;
 
     public int NextLevelXP =>
-        CanUpgrade ? levels[currentLevel].xpReward : 0;
+        CanUpgrade ? nextUpgradeRules.xp_reward : 0;
 
     public int NextLevelCapacity =>
         CanUpgrade ? levels[currentLevel].capacity : 0;
 
     public float NextLevelUpgradeDuration =>
-        CanUpgrade ? levels[currentLevel].upgradeDuration : 0f;
+        CanUpgrade ? nextUpgradeRules.duration_seconds : 0f;
 
     public bool CanAfford =>
         CanUpgrade &&
@@ -257,7 +259,7 @@ public class BuildingUpgrade : MonoBehaviour
             return 0;
 
         double requiredGems = Math.Ceiling(
-            secondsToSkip / Mathf.Max(0.1f, secondsPerGem)
+            secondsToSkip / Mathf.Max(0.1f, SecondsPerGem)
         );
 
         return requiredGems >= int.MaxValue
@@ -548,6 +550,7 @@ public class BuildingUpgrade : MonoBehaviour
 
         currentLevel = data.current_level;
         isUpgrading = data.is_upgrading;
+        nextUpgradeRules = data.next_upgrade_rules;
         hasServerState = true;
 
         if (!isUpgrading)
@@ -565,7 +568,7 @@ public class BuildingUpgrade : MonoBehaviour
         {
             upgradeTotalDuration = Mathf.Max(
                 upgradeRemainingTime,
-                levels[currentLevel].upgradeDuration
+                nextUpgradeRules?.duration_seconds ?? levels[currentLevel].upgradeDuration
             );
 
             nextServerRefreshTime =

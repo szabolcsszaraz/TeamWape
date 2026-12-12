@@ -32,26 +32,29 @@ public class BuildingRepair : MonoBehaviour
     private ResortUnlockManager unlockManager;
     private ApiClient apiClient;
     private bool hasServerState;
+    private BuildingActionRules repairRules;
     private bool requestPending;
     private float nextRefresh;
     private const float RefreshInterval = 5f;
 
     public string BuildingKey => buildingKey;
-    public int RepairCost => repairCost;
-    public int XPReward => xpReward;
+    public int RepairCost => repairRules?.cost ?? repairCost;
+    public int XPReward => repairRules?.xp_reward ?? xpReward;
     public bool IsRepaired => isRepaired;
     public bool IsRepairing => isRepairing;
-    public float RepairDuration => repairDuration;
+    public float RepairDuration => repairRules?.duration_seconds ?? repairDuration;
     public float RepairRemainingTime => isRepairing ? Mathf.Max(0f, repairRemainingTime) : 0f;
     public float RepairTotalDuration => isRepairing ? repairTotalDuration : 0f;
     public float RepairProgress => !isRepairing ? 0f :
         repairTotalDuration <= 0f ? 1f : Mathf.Clamp01(1f - repairRemainingTime / repairTotalDuration);
-    public float SecondsPerGem => secondsPerGem;
+    public float SecondsPerGem => repairRules?.seconds_per_gem ?? secondsPerGem;
     public int SkipRepairGemCost => isRepairing ? CalculateGemCost(RepairRemainingTime) : 0;
-    public int MinimumRequiredResortLevel => levelRequirements != null ? levelRequirements.MinimumRepairResortLevel : 1;
+    public int MinimumRequiredResortLevel =>
+        repairRules?.required_resort_level ?? (levelRequirements != null ? levelRequirements.MinimumRepairResortLevel : 1);
     public bool MeetsResortLevelRequirement => MinimumRequiredResortLevel <= 1 ||
         (progressionManager != null && progressionManager.CurrentLevel >= MinimumRequiredResortLevel);
-    public int MinimumRequiredCompletedWaves => levelRequirements != null ? levelRequirements.MinimumRepairCompletedWaves : 0;
+    public int MinimumRequiredCompletedWaves =>
+        repairRules?.required_completed_waves ?? (levelRequirements != null ? levelRequirements.MinimumRepairCompletedWaves : 0);
     public int CompletedWaves
     {
         get
@@ -61,9 +64,9 @@ public class BuildingRepair : MonoBehaviour
         }
     }
     public bool MeetsWaveRequirement => MinimumRequiredCompletedWaves <= 0 || CompletedWaves >= MinimumRequiredCompletedWaves;
-    public bool CanRepair => hasServerState && !requestPending && !isRepaired && !isRepairing &&
+    public bool CanRepair => hasServerState && repairRules != null && !requestPending && !isRepaired && !isRepairing &&
         isActiveAndEnabled && MeetsResortLevelRequirement && MeetsWaveRequirement;
-    public bool CanAfford => CanRepair && coinsManager != null && coinsManager.CurrentCoins >= repairCost;
+    public bool CanAfford => CanRepair && coinsManager != null && coinsManager.CurrentCoins >= RepairCost;
     public string BuildingName => repairedVersion != null ? repairedVersion.name : name;
     public WorkerAssignment RepairedWorkerAssignment
     {
@@ -122,7 +125,7 @@ public class BuildingRepair : MonoBehaviour
     public int CalculateGemCost(float secondsToSkip)
     {
         if (secondsToSkip <= 0f) return 0;
-        double gems = Math.Ceiling(secondsToSkip / Mathf.Max(0.1f, secondsPerGem));
+        double gems = Math.Ceiling(secondsToSkip / Mathf.Max(0.1f, SecondsPerGem));
         return gems >= int.MaxValue ? int.MaxValue : (int)gems;
     }
 
@@ -207,9 +210,10 @@ public class BuildingRepair : MonoBehaviour
         bool wasRepairing = isRepairing;
         isRepaired = data.repair_status == "completed";
         isRepairing = data.repair_status == "in_progress" && data.is_repairing;
+        repairRules = data.repair_rules;
         hasServerState = true;
         repairRemainingTime = isRepairing ? Mathf.Max(0f, data.repair_remaining_seconds) : 0f;
-        repairTotalDuration = isRepairing ? Mathf.Max(repairRemainingTime, repairDuration) : 0f;
+        repairTotalDuration = isRepairing ? Mathf.Max(repairRemainingTime, RepairDuration) : 0f;
         nextRefresh = Time.unscaledTime + RefreshInterval;
         ApplyVersion();
         OnRepairTimerChanged?.Invoke(this);
