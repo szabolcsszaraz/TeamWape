@@ -17,7 +17,14 @@ final class PlayerRepository
         BuildingRepairProgression::completeFinishedRepairs($db, $playerId);
         BuildingProgression::completeFinishedUpgrades($db, $playerId);
 
-        $stmt = $db->prepare('SELECT p.id, p.coins, p.gems, p.resources, pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day FROM players p LEFT JOIN player_progress pr ON pr.player_id=p.id WHERE p.id=:id');
+        $stmt = $db->prepare(
+            'SELECT p.id, p.coins, p.gems, p.resources,
+                    pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day,
+                    pr.last_completed_wave
+             FROM players p
+             LEFT JOIN player_progress pr ON pr.player_id = p.id
+             WHERE p.id = :id'
+        );
         $stmt->execute(['id'=>$playerId]);
         $player = $stmt->fetch();
         if (!$player) return null;

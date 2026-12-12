@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PlayerInitialization.php';
+require_once __DIR__ . '/../src/WaveProgression.php';
 
 function expect(mixed $actual, mixed $expected, string $label): void
 {
@@ -103,6 +104,29 @@ $db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) WHERE 
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Expired upgrade increments level');
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do not increment level');
 
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), true, 'First wave recorded');
+$db->rollBack();
+expect((int) player()['last_completed_wave'], 0, 'Rollback clears progress');
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Rollback clears wave result');
+
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), true, 'Retried wave recorded');
+$db->commit();
+expect((int) player()['last_completed_wave'], 1, 'Player API returns completed wave');
+
+$db->beginTransaction();
+expect(WaveProgression::recordCompletion($db, 1, 1, 2), false, 'Duplicate wave ignored');
+try {
+    WaveProgression::recordCompletion($db, 1, 3, 3);
+    throw new RuntimeException('Out-of-order wave was accepted');
+} catch (DomainException $error) {
+    expect($error->getMessage(), 'Wave is out of order', 'Out-of-order wave rejected');
+}
+$db->commit();
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 1, 'Only one wave stored');
+expect((int) $db->query('SELECT day_number FROM player_wave_results WHERE player_id = 1 AND wave_number = 1')->fetchColumn(), 2, 'Wave day persisted');
+
 passthru(PHP_BINARY . ' scripts/reset_demo_player.php', $exitStatus);
 expect($exitStatus, 0, 'Demo reset exit status');
 $reset = player();
@@ -110,5 +134,7 @@ expect((int) $reset['coins'], 2500, 'Reset restores coins');
 expect((int) $reset['total_xp'], 0, 'Reset clears XP');
 expect(building($reset, 'hotel_01')['current_level'], 1, 'Reset restores hotel level');
 expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset restores pool state');
+expect((int) $reset['last_completed_wave'], 0, 'Reset clears wave progress');
+expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Reset clears saved waves');
 
 echo "Backend integration tests passed.\n";

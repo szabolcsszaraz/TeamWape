@@ -46,6 +46,9 @@ try {
         'player_id' => $playerId
     ]);
 
+    $stmt = $db->prepare('DELETE FROM player_wave_results WHERE player_id = :player_id');
+    $stmt->execute(['player_id' => $playerId]);
+
     // Reset inventory.
     $stmt = $db->prepare(
         'UPDATE player_inventory
