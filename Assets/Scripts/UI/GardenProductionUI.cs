@@ -83,8 +83,7 @@ public class GardenProductionUI : MonoBehaviour
 
         GardenProductionConfig.Recipe recipe = production.CurrentRecipe;
         bool isReady = production.IsBatchReady;
-        collectButton.interactable = production.isActiveAndEnabled &&
-            isReady && PlayerIngredientInventory.Instance != null;
+        collectButton.interactable = production.CanCollect;
 
         if (availableIngredientsText != null && displayedLevel != production.CurrentLevel)
         {

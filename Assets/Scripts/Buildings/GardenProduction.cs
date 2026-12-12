@@ -6,6 +6,7 @@ using UnityEngine;
 public class GardenProduction : MonoBehaviour
 {
     [SerializeField] private GardenProductionConfig configuration;
+    [SerializeField] private string buildingKey;
 
     [Header("Runtime State")]
     [SerializeField] private int currentLevel = 1;
@@ -15,41 +16,55 @@ public class GardenProduction : MonoBehaviour
 
     private readonly List<GardenProductionConfig.Recipe> availableRecipes = new();
     private PlayerCoinsManager coinsManager;
+    private ApiClient apiClient;
+    private ProductionData serverState;
+    private bool requestPending;
     private int recipeIndex;
     private bool upgradeInProgress;
 
+    public string BuildingKey => buildingKey;
     public int CurrentLevel => currentLevel;
     public float SpeedMultiplier { get; private set; } = 1f;
 
     public GardenProductionConfig.Recipe CurrentRecipe { get; private set; }
     public IReadOnlyList<GardenProductionConfig.Recipe> AvailableRecipes => availableRecipes;
 
-    public GardenProductionConfig.UpgradeLevel NextUpgrade =>
+    private GardenProductionConfig.UpgradeLevel LocalUpgrade =>
         configuration != null && currentLevel <= configuration.UpgradeLevels.Count
             ? configuration.UpgradeLevels[currentLevel - 1]
             : null;
+
+    public int? NextUpgradeCost => apiClient != null
+        ? (serverState != null && serverState.can_upgrade ? serverState.next_upgrade_cost : (int?)null)
+        : LocalUpgrade?.CoinCost;
 
     public bool CanUpgrade
     {
         get
         {
-            GardenProductionConfig.UpgradeLevel upgrade = NextUpgrade;
-            return isActiveAndEnabled && !upgradeInProgress &&
-                coinsManager != null && upgrade != null &&
-                coinsManager.HasEnoughCoins(upgrade.CoinCost);
+            int? cost = NextUpgradeCost;
+            return isActiveAndEnabled && !upgradeInProgress && !requestPending &&
+                (apiClient == null || apiClient.CanSendProductionAction) &&
+                coinsManager != null && cost.HasValue && coinsManager.HasEnoughCoins(cost.Value);
         }
     }
 
     public float Progress => CurrentRecipe == null
         ? 0f
-        : Mathf.Clamp01(elapsedSeconds / CurrentRecipe.DurationSeconds);
+        : serverState != null
+            ? Mathf.Clamp01(1f - RemainingSeconds / serverState.duration_seconds)
+            : Mathf.Clamp01(elapsedSeconds / CurrentRecipe.DurationSeconds);
 
     public float RemainingSeconds => CurrentRecipe == null
         ? 0f
-        : Mathf.Max(0f, CurrentRecipe.DurationSeconds - elapsedSeconds) / SpeedMultiplier;
+        : serverState != null ? serverState.remaining_seconds
+            : Mathf.Max(0f, CurrentRecipe.DurationSeconds - elapsedSeconds) / SpeedMultiplier;
 
     public bool IsBatchReady => CurrentRecipe != null &&
-        elapsedSeconds >= CurrentRecipe.DurationSeconds;
+        (serverState?.production_status == "ready" || RemainingSeconds <= 0f);
+    public bool CanCollect => isActiveAndEnabled && !requestPending && IsBatchReady &&
+        PlayerIngredientInventory.Instance != null &&
+        (apiClient == null || apiClient.CanSendProductionAction);
 
     private void Awake()
     {
@@ -118,11 +133,20 @@ public class GardenProduction : MonoBehaviour
         }
 
         coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
-        StartRecipe(0);
+        apiClient = FindFirstObjectByType<ApiClient>();
+        if (apiClient == null)
+            StartRecipe(0);
     }
 
     private void Update()
     {
+        if (apiClient != null)
+        {
+            if (serverState != null && serverState.remaining_seconds > 0f)
+                serverState.remaining_seconds = Mathf.Max(0f, serverState.remaining_seconds - Time.unscaledDeltaTime);
+            return;
+        }
+
         if (CurrentRecipe == null || IsBatchReady)
             return;
 
@@ -137,7 +161,14 @@ public class GardenProduction : MonoBehaviour
         if (!CanUpgrade)
             return false;
 
-        GardenProductionConfig.UpgradeLevel upgrade = NextUpgrade;
+        if (apiClient != null)
+        {
+            requestPending = true;
+            apiClient.RequestProductionUpgrade(buildingKey, FinishRequest, FailRequest);
+            return true;
+        }
+
+        GardenProductionConfig.UpgradeLevel upgrade = LocalUpgrade;
         upgradeInProgress = true;
 
         try
@@ -159,8 +190,15 @@ public class GardenProduction : MonoBehaviour
 
     public bool TryCollect()
     {
-        if (!isActiveAndEnabled || !IsBatchReady)
+        if (!CanCollect)
             return false;
+
+        if (apiClient != null)
+        {
+            requestPending = true;
+            apiClient.RequestProductionCollect(buildingKey, FinishRequest, FailRequest);
+            return true;
+        }
 
         PlayerIngredientInventory inventory = PlayerIngredientInventory.Instance;
 
@@ -173,6 +211,30 @@ public class GardenProduction : MonoBehaviour
         int nextRecipeIndex = (recipeIndex + 1) % availableRecipes.Count;
         StartRecipe(nextRecipeIndex);
         return true;
+    }
+
+    public void LoadFromServer(ProductionData state)
+    {
+        if (!isActiveAndEnabled || state.current_level < 1 || state.duration_seconds <= 0f ||
+            state.remaining_seconds < 0f || state.speed_multiplier < 1f)
+            return;
+
+        serverState = state;
+        if (currentLevel != state.current_level)
+        {
+            currentLevel = state.current_level;
+            RefreshAvailableRecipes();
+        }
+        SpeedMultiplier = state.speed_multiplier;
+        CurrentRecipe = availableRecipes.Find(recipe => (int)recipe.Ingredient == state.ingredient_type);
+    }
+
+    private void FinishRequest() => requestPending = false;
+
+    private void FailRequest(string error)
+    {
+        FinishRequest();
+        Debug.LogWarning($"[{buildingKey}] {error}", this);
     }
 
     private void RefreshAvailableRecipes()

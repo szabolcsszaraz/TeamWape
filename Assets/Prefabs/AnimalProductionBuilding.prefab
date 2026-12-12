@@ -862,6 +862,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GardenProduction
   configuration: {fileID: 11400000, guid: a780e964e6696ea4292296eff6589893, type: 2}
+  buildingKey: animal_01
   currentLevel: 1
   elapsedSeconds: 0
 --- !u!114 &7990573555417479749

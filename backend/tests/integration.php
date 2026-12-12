@@ -63,6 +63,17 @@ function building(array $player, string $key): array
     throw new RuntimeException('Missing player building: ' . $key);
 }
 
+function production(array $player, string $key): array
+{
+    $byKey = array_column($player['productions'], null, 'building_key');
+    return $byKey[$key] ?? throw new RuntimeException('Missing production building: ' . $key);
+}
+
+function stock(array $player, int $ingredient): int
+{
+    return (int) (array_column($player['inventory'], 'amount', 'ingredient_type')[$ingredient] ?? 0);
+}
+
 $baseUrl = $argv[1];
 for ($attempt = 0; $attempt < 50; $attempt++) {
     if (@file_get_contents($baseUrl . '/api/health') !== false) {
@@ -242,5 +253,56 @@ request('/api/buildings/skip-repair', 409, $pool);
 expect((int) player()['total_xp'], 280, 'Repair skip grants XP once');
 expect((int) player()['gems'], 998, 'Repair skip deducts Gems once');
 request('/api/buildings/repair', 409, ['building_key' => 'bungalow_01']);
+
+$garden = ['building_key' => 'garden_01'];
+$animal = ['building_key' => 'animal_01'];
+$startingProduction = player();
+expect(production($startingProduction, 'garden_01')['ingredient_type'], 0, 'Garden starts with Fruit');
+expect(production($startingProduction, 'animal_01')['ingredient_type'], 2, 'Animal production starts with Meat');
+
+$gardenCollect = $garden + ['request_id' => str_repeat('d', 32)];
+request('/api/production/collect', 400, $garden);
+$db->exec("UPDATE garden_productions SET production_status = 'producing', production_ends_at = UTC_TIMESTAMP(6) + INTERVAL 10 SECOND WHERE player_id = 1 AND garden_key = 'garden_01'");
+request('/api/production/collect', 409, $gardenCollect);
+expect(stock(player(), 0), 0, 'Unfinished production grants no ingredients');
+
+$gardenUpgrade = $garden + ['request_id' => str_repeat('e', 32)];
+$priorCoins = (int) player()['coins'];
+expect(request('/api/production/upgrade', 200, $gardenUpgrade), ['status' => 'ok'], 'Garden upgrade accepted');
+request('/api/production/upgrade', 200, $gardenUpgrade);
+$upgraded = player();
+expect((int) $upgraded['coins'], $priorCoins - 150, 'Production upgrade charges once');
+expect(production($upgraded, 'garden_01')['current_level'], 2, 'Production level persists');
+expect(production($upgraded, 'garden_01')['speed_multiplier'], 1.25, 'In-flight production speeds up');
+expect(production($upgraded, 'garden_01')['remaining_seconds'] <= 8, true, 'Remaining time is rescaled');
+
+$db->exec("UPDATE garden_productions SET production_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND garden_key = 'garden_01'");
+expect(production(player(), 'garden_01')['production_status'], 'ready', 'Expired batch is restored as ready');
+request('/api/production/collect', 200, $gardenCollect);
+$db->exec("UPDATE garden_productions SET production_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND garden_key = 'garden_01'");
+request('/api/production/collect', 200, $gardenCollect);
+$afterCollect = player();
+expect(stock($afterCollect, 0), 3, 'Fruit credited exactly once');
+expect(stock($afterCollect, 1), 0, 'Replayed request does not collect the next batch');
+expect(production($afterCollect, 'garden_01')['ingredient_type'], 1, 'Garden rotates recipes');
+
+$animalUpgrade = $animal + ['request_id' => str_repeat('f', 32)];
+request('/api/production/upgrade', 200, $animalUpgrade);
+$db->exec("UPDATE garden_productions SET production_ends_at = UTC_TIMESTAMP(6) WHERE player_id = 1 AND garden_key = 'animal_01'");
+request('/api/production/collect', 200, $animal + ['request_id' => str_repeat('1', 32)]);
+$animalsCollected = player();
+expect(stock($animalsCollected, 2), 2, 'Animal production credits Meat');
+expect(production($animalsCollected, 'animal_01')['ingredient_type'], 4, 'Upgraded animal production unlocks Eggs');
+
+$conversion = ['ingredient_type' => 0, 'request_id' => str_repeat('2', 32)];
+request('/api/inventory/convert', 400, ['ingredient_type' => 5, 'request_id' => str_repeat('3', 32)]);
+request('/api/inventory/convert', 409, $conversion);
+expect((int) player()['resources'], 150, 'Insufficient ingredients preserve Resources');
+$db->exec('UPDATE player_inventory SET amount = 20 WHERE player_id = 1 AND ingredient_type = 0');
+request('/api/inventory/convert', 200, $conversion);
+request('/api/inventory/convert', 200, $conversion);
+$converted = player();
+expect(stock($converted, 0), 10, 'Conversion consumes ingredients once');
+expect((int) $converted['resources'], 155, 'Conversion grants Resources once');
 
 echo "Backend integration tests passed.\n";

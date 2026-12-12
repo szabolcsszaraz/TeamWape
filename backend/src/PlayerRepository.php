@@ -6,6 +6,8 @@ require_once __DIR__ . '/BuildingProgression.php';
 require_once __DIR__ . '/BuildingRepairProgression.php';
 require_once __DIR__ . '/BuildingCatalog.php';
 require_once __DIR__ . '/PlayerTransaction.php';
+require_once __DIR__ . '/GardenProgression.php';
+require_once __DIR__ . '/InventoryProgression.php';
 
 final class PlayerRepository
 {
@@ -57,6 +59,8 @@ final class PlayerRepository
         }
         unset($b);
         $player['buildings'] = $buildings;
+        $player['productions'] = GardenProgression::snapshot($db, $playerId);
+        $player['conversion_rates'] = InventoryProgression::conversionRates();
         return $player;
     }
 }
