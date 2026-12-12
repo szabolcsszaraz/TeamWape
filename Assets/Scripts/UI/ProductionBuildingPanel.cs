@@ -22,6 +22,7 @@ public class ProductionBuildingPanel : MonoBehaviour
     private bool workersUiWasEnabled;
     private int displayedLevel = -1;
     private bool displayedReady;
+    private int? displayedUpgradeCost;
 
     private void Awake()
     {
@@ -114,12 +115,14 @@ public class ProductionBuildingPanel : MonoBehaviour
 
         int level = selectedProduction.CurrentLevel;
         bool ready = selectedProduction.IsBatchReady;
+        int? upgradeCost = selectedProduction.NextUpgradeCost;
 
-        if (level == displayedLevel && ready == displayedReady)
+        if (level == displayedLevel && ready == displayedReady && upgradeCost == displayedUpgradeCost)
             return;
 
         displayedLevel = level;
         displayedReady = ready;
+        displayedUpgradeCost = upgradeCost;
 
         if (statusText != null)
             statusText.text = ready ? "Status: Ready" : "Status: Producing";
@@ -132,10 +135,9 @@ public class ProductionBuildingPanel : MonoBehaviour
 
         if (actionButtonText != null)
         {
-            GardenProductionConfig.UpgradeLevel upgrade = selectedProduction.NextUpgrade;
-            actionButtonText.text = upgrade == null
+            actionButtonText.text = !upgradeCost.HasValue
                 ? "Max level"
-                : $"Upgrade Lv. {level + 1}\n{upgrade.CoinCost} Coins";
+                : $"Upgrade Lv. {level + 1}\n{upgradeCost.Value} Coins";
         }
     }
 }

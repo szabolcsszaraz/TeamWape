@@ -13,6 +13,28 @@ public class PlayerInventoryData
 }
 
 [Serializable]
+public class ProductionData
+{
+    public string building_key;
+    public int current_level;
+    public int ingredient_type;
+    public string production_status;
+    public float remaining_seconds;
+    public float duration_seconds;
+    public float speed_multiplier;
+    public bool can_upgrade;
+    public int next_upgrade_cost;
+}
+
+[Serializable]
+public class ConversionRateData
+{
+    public int ingredient_type;
+    public int ingredient_amount;
+    public int resource_amount;
+}
+
+[Serializable]
 public class BuildingActionRules
 {
     public int cost;
@@ -54,6 +76,8 @@ public class PlayerData
     public float resort_rating;
     public PlayerInventoryData[] inventory;
     public PlayerBuildingData[] buildings;
+    public ProductionData[] productions;
+    public ConversionRateData[] conversion_rates;
 }
 
 [Serializable]
@@ -67,6 +91,13 @@ public class PlayerResponse
 public class BuildingUpgradeRequest
 {
     public string building_key;
+    public string request_id;
+}
+
+[Serializable]
+public class IngredientConversionRequest
+{
+    public int ingredient_type;
     public string request_id;
 }
 
@@ -175,6 +206,8 @@ public class ApiClient : MonoBehaviour
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
     public bool HasPendingWave => pendingWave != null;
+    public bool CanSendProductionAction => IsPlayerLoaded && !retryPlayerLoad &&
+        !HasPendingWave && !playerRequestInProgress && !actionRequestInProgress;
     public int LastCompletedWave { get; private set; }
     public string ProgressStatus { get; private set; }
     public event Action OnProgressStatusChanged;
@@ -310,7 +343,8 @@ public class ApiClient : MonoBehaviour
             player.coins >= 0 && player.gems >= 0 && player.resources >= 0 &&
             player.current_xp >= 0 && player.total_xp >= player.current_xp &&
             player.last_completed_wave >= 0 && player.resort_rating >= 0f && player.resort_rating <= 100f &&
-            player.inventory != null && player.buildings != null;
+            player.inventory != null && player.buildings != null &&
+            player.productions != null && player.conversion_rates != null;
     }
 
     private void ApplyPlayer(PlayerData player)
@@ -328,11 +362,13 @@ public class ApiClient : MonoBehaviour
         FindFirstObjectByType<ResortUnlockManager>()?.RefreshFromServer();
 
         LoadBuildings(player.buildings);
+        LoadProduction(player.productions);
+        PlayerResourcesManager resources = FindFirstObjectByType<PlayerResourcesManager>();
+        resources?.LoadConversionRates(player.conversion_rates);
+        PlayerIngredientInventory.Instance?.LoadFromServer(player.inventory);
+        resources?.LoadFromServer(player.resources);
         if (!IsPlayerLoaded)
         {
-            // Production and conversion still make local changes during this session.
-            FindFirstObjectByType<PlayerResourcesManager>()?.LoadFromServer(player.resources);
-            PlayerIngredientInventory.Instance?.LoadFromServer(player.inventory);
             WaveManager.Instance?.LoadFromServer(LastCompletedWave);
             DayStateManager.Instance?.LoadFromServer(player.current_day);
             IsPlayerLoaded = true;
@@ -351,6 +387,22 @@ public class ApiClient : MonoBehaviour
             }
         }
         Debug.Log("[API] Player data loaded successfully.");
+    }
+
+    private static void LoadProduction(ProductionData[] states)
+    {
+        var buildings = FindObjectsByType<GardenProduction>();
+        foreach (ProductionData state in states)
+        {
+            if (state == null)
+                continue;
+
+            foreach (GardenProduction building in buildings)
+            {
+                if (state.building_key == building.BuildingKey)
+                    building.LoadFromServer(state);
+            }
+        }
     }
 
     private void QueueWave(ServicePerformanceTracker.WaveResult result)
@@ -539,10 +591,52 @@ public class ApiClient : MonoBehaviour
             building_key = key,
             request_id = Guid.NewGuid().ToString("N"),
         });
-        StartCoroutine(SaveBuildingAction(endpoint, key, body, ok, fail));
+        StartCoroutine(SavePlayerAction<T>(endpoint, body, (json, _) =>
+        {
+            ApiActionStatus status = JsonUtility.FromJson<ApiActionStatus>(json);
+            return status != null && status.status == "ok" && status.building_key == key;
+        }, ok, fail, waitForSnapshot: false));
     }
 
-    private IEnumerator SaveBuildingAction<T>(string endpoint, string key, string body, Action<T> ok, Action<string> fail)
+    public void RequestProductionCollect(string key, Action done, Action<string> fail)
+    {
+        PostProductionAction("/api/production/collect", key, done, fail);
+    }
+
+    public void RequestProductionUpgrade(string key, Action done, Action<string> fail)
+    {
+        PostProductionAction("/api/production/upgrade", key, done, fail);
+    }
+
+    public void RequestIngredientConversion(IngredientType ingredient, Action done, Action<string> fail)
+    {
+        string body = JsonUtility.ToJson(new IngredientConversionRequest
+        {
+            ingredient_type = (int)ingredient,
+            request_id = Guid.NewGuid().ToString("N"),
+        });
+        PostInventoryAction("/api/inventory/convert", body, done, fail);
+    }
+
+    private void PostProductionAction(string endpoint, string key, Action done, Action<string> fail)
+    {
+        string body = JsonUtility.ToJson(new BuildingUpgradeRequest
+        {
+            building_key = key,
+            request_id = Guid.NewGuid().ToString("N"),
+        });
+        PostInventoryAction(endpoint, body, done, fail);
+    }
+
+    private void PostInventoryAction(string endpoint, string body, Action done, Action<string> fail)
+    {
+        StartCoroutine(SavePlayerAction<ApiActionStatus>(
+            endpoint, body, (_, result) => result.status == "ok",
+            _ => done?.Invoke(), fail, waitForSnapshot: true));
+    }
+
+    private IEnumerator SavePlayerAction<T>(string endpoint, string body, Func<string, T, bool> isValid,
+        Action<T> ok, Action<string> fail, bool waitForSnapshot)
         where T : class
     {
         while (playerRequestInProgress || actionRequestInProgress)
@@ -550,29 +644,37 @@ public class ApiClient : MonoBehaviour
 
         if (HasPendingWave)
         {
-            fail?.Invoke("Finish saving the wave before changing a building");
+            fail?.Invoke("Finish saving the wave before changing player state");
             yield break;
         }
 
         actionRequestInProgress = true;
         bool needsReconciliation = false;
-        SetProgressStatus("Saving building action...");
+        bool refreshed = false;
+        T savedResult = null;
+        SetProgressStatus("Saving action...");
         try
         {
-            yield return SendAction<T>(endpoint, body, (json, _) =>
-            {
-                ApiActionStatus status = JsonUtility.FromJson<ApiActionStatus>(json);
-                return status != null && status.status == "ok" && status.building_key == key;
-            }, result =>
+            yield return SendAction(endpoint, body, isValid, result =>
             {
                 SetProgressStatus(null);
-                ok?.Invoke(result);
+                savedResult = result;
+                if (!waitForSnapshot)
+                    ok?.Invoke(result);
             }, (error, retryable) =>
             {
                 needsReconciliation = retryable;
-                SetProgressStatus(retryable ? "Building action interrupted. Checking player state..." : error);
+                SetProgressStatus(retryable ? "Action interrupted. Checking player state..." : error);
                 fail?.Invoke(error);
             });
+
+            if (waitForSnapshot && savedResult != null)
+            {
+                refreshRequested = false;
+                yield return GetPlayer();
+                refreshed = true;
+                ok?.Invoke(savedResult);
+            }
         }
         finally
         {
@@ -582,7 +684,8 @@ public class ApiClient : MonoBehaviour
         // A replayed receipt describes the original operation. Always fetch current balances and timers.
         if (needsReconciliation)
             retryPlayerLoad = true;
-        RefreshPlayer();
+        if (!refreshed || refreshRequested)
+            RefreshPlayer();
     }
 
     private IEnumerator SendAction<T>(string endpoint, string body, Func<string, T, bool> isValid,
