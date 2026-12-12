@@ -6,7 +6,7 @@ require_once __DIR__ . '/BuildingCatalog.php';
 
 final class PlayerInitialization
 {
-    public static function create(PDO $db): int
+    public static function create(PDO $db, ?int $explicitPlayerId = null): int
     {
         $db->beginTransaction();
 
@@ -14,10 +14,12 @@ final class PlayerInitialization
             // 1. Create player
             $stmt = $db->prepare(
                 'INSERT INTO players (
+                    id,
                     coins,
                     gems,
                     resources
                 ) VALUES (
+                    :id,
                     :coins,
                     :gems,
                     :resources
@@ -25,12 +27,13 @@ final class PlayerInitialization
             );
 
             $stmt->execute([
+                'id' => $explicitPlayerId,
                 'coins' => 2500,
                 'gems' => 0,
                 'resources' => 150,
             ]);
 
-            $playerId = (int) $db->lastInsertId();
+            $playerId = $explicitPlayerId ?? (int) $db->lastInsertId();
 
             // 2. Initialize player progression
             $stmt = $db->prepare(
