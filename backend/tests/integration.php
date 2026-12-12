@@ -106,7 +106,13 @@ $hotel = ['building_key' => 'hotel_01'];
 request('/api/buildings/upgrade', 409, $hotel);
 expect((int) player()['coins'], 2400, 'Level requirement preserves Coins');
 $db->exec('UPDATE player_progress SET resort_level = 3 WHERE player_id = 1');
-expect(request('/api/buildings/upgrade', 200, $hotel)['coins_remaining'], 1400, 'Starting upgrade deducts Coins');
+$upgradeRequest = $hotel + ['request_id' => str_repeat('a', 32)];
+request('/api/buildings/upgrade', 400, $hotel + ['request_id' => 'invalid']);
+$upgradeReceipt = request('/api/buildings/upgrade', 200, $upgradeRequest);
+expect($upgradeReceipt['coins_remaining'], 1400, 'Starting upgrade deducts Coins');
+expect(request('/api/buildings/upgrade', 200, $upgradeRequest), $upgradeReceipt, 'Repeated request replays receipt');
+request('/api/buildings/skip-upgrade', 409, $upgradeRequest);
+request('/api/buildings/upgrade', 409, array_replace($upgradeRequest, $pool));
 request('/api/buildings/upgrade', 409, $hotel);
 expect((int) player()['coins'], 1400, 'Duplicate upgrade preserves Coins');
 $pendingHotel = building(player(), 'hotel_01');
@@ -124,19 +130,29 @@ expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do no
 expect(building(player(), 'hotel_01')['next_upgrade_rules'], null, 'Max-level building has no next upgrade');
 expect((int) player()['total_xp'], 600, 'Expired upgrade grants XP once');
 expect((int) player()['gems'], 10, 'Expired upgrade does not charge Gems');
+expect(request('/api/buildings/upgrade', 200, $upgradeRequest), $upgradeReceipt, 'Completed action receipt remains replayable');
+expect((int) player()['coins'], 1400, 'Replayed receipt leaves balance unchanged');
 request('/api/buildings/upgrade', 409, $hotel);
 
 $db->exec("UPDATE player_buildings SET current_level = 1 WHERE player_id = 1 AND building_key = 'hotel_01'");
+$failedRequest = $hotel + ['request_id' => str_repeat('c', 32)];
 $db->exec('UPDATE players SET coins = 999 WHERE id = 1');
-request('/api/buildings/upgrade', 409, $hotel);
+request('/api/buildings/upgrade', 409, $failedRequest);
 expect((int) player()['coins'], 999, 'Insufficient Coins does not charge');
+expect(
+    (int) $db->query("SELECT COUNT(*) FROM building_action_receipts WHERE request_id = REPEAT('c', 32)")->fetchColumn(),
+    0,
+    'Failed action rolls back its receipt'
+);
 $db->exec('UPDATE players SET coins = 1000 WHERE id = 1');
-request('/api/buildings/upgrade', 200, $hotel);
+request('/api/buildings/upgrade', 200, $failedRequest);
 $db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) + INTERVAL 15 SECOND WHERE player_id = 1 AND building_key = 'hotel_01'");
-$skip = request('/api/buildings/skip-upgrade', 200, $hotel);
+$skipRequest = $hotel + ['request_id' => str_repeat('b', 32)];
+$skip = request('/api/buildings/skip-upgrade', 200, $skipRequest);
 expect($skip['gems_spent'], 2, 'Gem Skip rounds remaining upgrade time up');
 expect($skip['gems_remaining'], 8, 'Upgrade skip deducts Gems');
 expect($skip['xp_reward'], 500, 'Upgrade skip grants configured XP');
+expect(request('/api/buildings/skip-upgrade', 200, $skipRequest), $skip, 'Repeated Gem Skip replays receipt');
 request('/api/buildings/skip-upgrade', 409, $hotel);
 expect((int) player()['total_xp'], 1100, 'Upgrade skip grants XP once');
 expect((int) player()['gems'], 8, 'Upgrade skip deducts Gems once');
@@ -173,6 +189,7 @@ expect(building($reset, 'hotel_01')['current_level'], 1, 'Reset restores hotel l
 expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset restores pool state');
 expect((int) $reset['last_completed_wave'], 0, 'Reset clears wave progress');
 expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Reset clears saved waves');
+expect((int) $db->query('SELECT COUNT(*) FROM building_action_receipts')->fetchColumn(), 0, 'Reset clears action receipts');
 
 $wave = [
     'wave_number' => 1,

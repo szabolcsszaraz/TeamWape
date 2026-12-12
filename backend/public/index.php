@@ -10,6 +10,7 @@ require_once __DIR__ . '/../src/ApiAuthentication.php';
 require_once __DIR__ . '/../src/BuildingProgression.php';
 require_once __DIR__ . '/../src/BuildingRepairProgression.php';
 require_once __DIR__ . '/../src/WaveProgression.php';
+require_once __DIR__ . '/../src/BuildingActionReceipt.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -95,16 +96,28 @@ if (!$isWaveCompletion && (!is_array($body) || !isset($body['building_key']) ||
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
 
+$requestId = $body['request_id'] ?? null;
+if (!$isWaveCompletion && array_key_exists('request_id', $body) &&
+    (!is_string($requestId) || !preg_match('/^[a-f0-9]{32}$/D', $requestId))) {
+    $reply(400, ['status'=>'error','message'=>'Invalid request_id']);
+}
+
 try {
     $db = Database::connect();
-    $key = $body['building_key'] ?? null;
-    $result = match ($path) {
-        '/api/waves/complete' => WaveProgression::complete($db, 1, is_array($body) ? $body : []),
+    if ($isWaveCompletion) {
+        $reply(200, WaveProgression::complete($db, 1, is_array($body) ? $body : []));
+    }
+
+    $key = $body['building_key'];
+    $operation = static fn() => match ($path) {
         '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, 1, $key),
         '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, 1, $key),
         '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, 1, $key),
         '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, 1, $key),
     };
+    $result = $requestId === null
+        ? $operation()
+        : BuildingActionReceipt::execute($db, 1, $requestId, $path, $key, $operation);
     $reply(200, $result);
 } catch (InvalidArgumentException $e) {
     $reply(400, ['status'=>'error','message'=>$isWaveCompletion ? 'Invalid wave result' : 'Unknown building']);
