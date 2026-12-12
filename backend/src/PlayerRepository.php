@@ -20,7 +20,7 @@ final class PlayerRepository
         $stmt = $db->prepare(
             'SELECT p.id, p.coins, p.gems, p.resources,
                     pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day,
-                    pr.last_completed_wave
+                    pr.last_completed_wave, pr.resort_rating
              FROM players p
              LEFT JOIN player_progress pr ON pr.player_id = p.id
              WHERE p.id = :id'
@@ -28,6 +28,7 @@ final class PlayerRepository
         $stmt->execute(['id'=>$playerId]);
         $player = $stmt->fetch();
         if (!$player) return null;
+        $player['resort_rating'] = (float) $player['resort_rating'];
 
         $stmt = $db->prepare('SELECT ingredient_type, amount FROM player_inventory WHERE player_id=:id ORDER BY ingredient_type');
         $stmt->execute(['id'=>$playerId]);

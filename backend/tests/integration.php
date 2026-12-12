@@ -137,4 +137,31 @@ expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset resto
 expect((int) $reset['last_completed_wave'], 0, 'Reset clears wave progress');
 expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Reset clears saved waves');
 
+$wave = [
+    'wave_number' => 1,
+    'day_number' => 1,
+    'total_requests' => 8,
+    'successful_requests' => 6,
+    'performance' => 60.0,
+];
+request('/api/waves/complete', 401, $wave, authenticated: false);
+request('/api/waves/complete', 400, array_replace($wave, ['successful_requests' => 9]));
+request('/api/waves/complete', 400, array_replace($wave, ['performance' => 90]));
+request('/api/waves/complete', 409, array_replace($wave, ['wave_number' => 2]));
+expect((int) player()['coins'], 2500, 'Rejected waves preserve coins');
+
+$reward = request('/api/waves/complete', 200, $wave);
+expect($reward['coins_awarded'], 37, 'Coin reward uses performance and rating');
+expect($reward['xp_awarded'], 80, 'XP reward uses served requests');
+expect($reward['resort_rating'], 53, 'Rating follows wave performance');
+expect(request('/api/waves/complete', 200, $wave), $reward, 'Retry returns original rewards');
+request('/api/waves/complete', 409, array_replace($wave, ['day_number' => 2]));
+request('/api/waves/complete', 409, array_replace($wave, ['wave_number' => 2]));
+
+$savedPlayer = player();
+expect((int) $savedPlayer['coins'], 2537, 'Wave balance persisted once');
+expect((int) $savedPlayer['total_xp'], 80, 'Wave XP persisted once');
+expect((int) $savedPlayer['current_day'], 2, 'Restart resumes on the next day');
+expect((int) $savedPlayer['last_completed_wave'], 1, 'Wave completion persisted');
+
 echo "Backend integration tests passed.\n";

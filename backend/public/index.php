@@ -9,6 +9,7 @@ require_once __DIR__ . '/../src/PlayerRepository.php';
 require_once __DIR__ . '/../src/ApiAuthentication.php';
 require_once __DIR__ . '/../src/BuildingProgression.php';
 require_once __DIR__ . '/../src/BuildingRepairProgression.php';
+require_once __DIR__ . '/../src/WaveProgression.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -39,6 +40,7 @@ $allowed = [
     '/api/health' => 'GET',
     '/api/health/db' => 'GET',
     '/api/player' => 'GET',
+    '/api/waves/complete' => 'POST',
     '/api/buildings/upgrade' => 'POST',
     '/api/buildings/skip-upgrade' => 'POST',
     '/api/buildings/repair' => 'POST',
@@ -87,15 +89,17 @@ try {
 } catch (JsonException $e) {
     $reply(400, ['status'=>'error','message'=>'Invalid JSON body']);
 }
-if (!is_array($body) || !isset($body['building_key']) || !is_string($body['building_key']) ||
-    !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key'])) {
+$isWaveCompletion = $path === '/api/waves/complete';
+if (!$isWaveCompletion && (!is_array($body) || !isset($body['building_key']) ||
+    !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key']))) {
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
 
 try {
     $db = Database::connect();
-    $key = $body['building_key'];
+    $key = $body['building_key'] ?? null;
     $result = match ($path) {
+        '/api/waves/complete' => WaveProgression::complete($db, 1, is_array($body) ? $body : []),
         '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, 1, $key),
         '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, 1, $key),
         '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, 1, $key),
@@ -103,12 +107,12 @@ try {
     };
     $reply(200, $result);
 } catch (InvalidArgumentException $e) {
-    $reply(400, ['status'=>'error','message'=>'Unknown building']);
+    $reply(400, ['status'=>'error','message'=>$isWaveCompletion ? 'Invalid wave result' : 'Unknown building']);
 } catch (DomainException $e) {
     $message = $e->getMessage();
     $code = in_array($message, ['Player not found', 'Player progression not found', 'Building not found'], true) ? 404 : 409;
     $reply($code, ['status'=>'error','message'=>$message]);
 } catch (PDOException | RuntimeException $e) {
-    error_log('Building action: ' . $e->getMessage());
-    $reply(503, ['status'=>'error','message'=>'Building action unavailable']);
+    error_log('Game action: ' . $e->getMessage());
+    $reply(503, ['status'=>'error','message'=>$isWaveCompletion ? 'Wave completion unavailable' : 'Building action unavailable']);
 }
