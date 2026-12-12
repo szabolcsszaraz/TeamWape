@@ -11,6 +11,7 @@ COPY public/ /app/public/
 COPY src/ /app/src/
 COPY database/ /app/database/
 COPY config/ /app/config/
+COPY scripts/reset_demo_player.php /app/scripts/reset_demo_player.php
 
 EXPOSE 8080
 

@@ -2,16 +2,20 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/src/Database.php';
+require_once __DIR__ . '/../src/Database.php';
 
 $db = Database::connect();
 
 $playerId = 1;
-$config = require __DIR__ . '/config/buildings.php';
-
 $db->beginTransaction();
 
 try {
+    $stmt = $db->prepare('SELECT id FROM players WHERE id = :player_id FOR UPDATE');
+    $stmt->execute(['player_id' => $playerId]);
+    if ($stmt->fetchColumn() === false) {
+        throw new RuntimeException('Demo player not found. Run the database migrations first.');
+    }
+
     // Reset currencies.
     $stmt = $db->prepare(
         'UPDATE players
@@ -27,12 +31,15 @@ try {
 
     // Reset Resort progression.
     $stmt = $db->prepare(
-        'UPDATE player_progress
+        "UPDATE player_progress
          SET resort_level = 1,
              current_xp = 0,
              total_xp = 0,
-             current_day = 1
-         WHERE player_id = :player_id'
+             current_day = 1,
+             day_phase = 'day',
+             last_completed_wave = 0,
+             last_rewarded_wave = 0
+         WHERE player_id = :player_id"
     );
 
     $stmt->execute([
@@ -50,27 +57,34 @@ try {
         'player_id' => $playerId
     ]);
 
-    // Reset all existing buildings.
+    // Reset production as well as the ingredients it created.
     $stmt = $db->prepare(
-        'UPDATE player_buildings
+        'UPDATE garden_productions
          SET current_level = 1,
-             repair_status = :repair_status,
-             repair_ends_at = NULL,
-             upgrade_ends_at = NULL
-         WHERE player_id = :player_id
-           AND building_key = :building_key'
+             ingredient_type = NULL,
+             production_amount = 0,
+             production_status = \'idle\',
+             production_ends_at = NULL
+         WHERE player_id = :player_id'
     );
+    $stmt->execute(['player_id' => $playerId]);
 
-    foreach ($config as $buildingKey => $rules) {
-        $repairStatus =
-            $rules['initial_repair_status'] ?? 'not_started';
-
-        $stmt->execute([
-            'repair_status' => $repairStatus,
-            'player_id' => $playerId,
-            'building_key' => $buildingKey
-        ]);
-    }
+    // Use the same building defaults as player initialization.
+    $stmt = $db->prepare(
+        'INSERT INTO player_buildings (
+             player_id, building_key, current_level, repair_status,
+             repair_ends_at, upgrade_ends_at
+         )
+         SELECT :player_id, building_key, 1, initial_repair_status, NULL, NULL
+         FROM building_definitions
+         WHERE enabled = 1
+         ON DUPLICATE KEY UPDATE
+             current_level = 1,
+             repair_status = VALUES(repair_status),
+             repair_ends_at = NULL,
+             upgrade_ends_at = NULL'
+    );
+    $stmt->execute(['player_id' => $playerId]);
 
     $db->commit();
 
