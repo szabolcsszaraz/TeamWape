@@ -164,4 +164,18 @@ expect((int) $savedPlayer['total_xp'], 80, 'Wave XP persisted once');
 expect((int) $savedPlayer['current_day'], 2, 'Restart resumes on the next day');
 expect((int) $savedPlayer['last_completed_wave'], 1, 'Wave completion persisted');
 
+$db->exec("UPDATE building_definitions SET repair_required_completed_waves = 3 WHERE building_key = 'pool_01'");
+request('/api/buildings/repair', 409, $pool);
+for ($number = 2; $number <= 3; $number++) {
+    $emptyWave = [
+        'wave_number' => $number, 'day_number' => $number,
+        'total_requests' => 0, 'successful_requests' => 0, 'performance' => 0,
+    ];
+    $emptyReward = request('/api/waves/complete', 200, $emptyWave);
+    expect($emptyReward['coins_awarded'], 0, 'Empty wave grants no coins');
+    expect($emptyReward['xp_awarded'], 50, 'Empty wave grants base XP');
+}
+expect(request('/api/buildings/repair', 200, $pool)['coins_remaining'], 2437, 'Third wave unlocks pool repair');
+request('/api/buildings/repair', 409, ['building_key' => 'bungalow_01']);
+
 echo "Backend integration tests passed.\n";

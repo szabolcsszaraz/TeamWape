@@ -39,7 +39,7 @@ final class BuildingRepairProgression
 
     private static function lockProgress(PDO $db, int $playerId): array
     {
-        $stmt = $db->prepare('SELECT resort_level, current_xp, total_xp FROM player_progress WHERE player_id = :id FOR UPDATE');
+        $stmt = $db->prepare('SELECT resort_level, current_xp, total_xp, last_completed_wave FROM player_progress WHERE player_id = :id FOR UPDATE');
         $stmt->execute(['id' => $playerId]);
         $progress = $stmt->fetch();
         if (!$progress) throw new DomainException('Player progression not found');
@@ -84,9 +84,8 @@ final class BuildingRepairProgression
             if ((int) $progress['resort_level'] < $rules['required_resort_level']) {
                 throw new DomainException('Resort level requirement not met');
             }
-            // Fail closed. The existing Unity wave result is NOT server-verified.
-            if ($rules['required_completed_waves'] > 0) {
-                throw new DomainException('Wave requirement is not yet server-verifiable');
+            if ((int) $progress['last_completed_wave'] < $rules['required_completed_waves']) {
+                throw new DomainException('Wave requirement not met');
             }
             if ((int) $player['coins'] < $rules['cost']) {
                 throw new DomainException('Not enough coins');
