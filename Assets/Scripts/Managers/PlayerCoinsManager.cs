@@ -79,6 +79,26 @@ public class PlayerCoinsManager : MonoBehaviour
         );
     }
 
+    public void LoadFromServer(int coins)
+    {
+        if (coins < 0)
+        {
+            Debug.LogError(
+                "PlayerCoinsManager: Invalid server coin balance."
+            );
+            return;
+        }
+
+        currentCoins = coins;
+
+        UpdateCoinsUI();
+        OnCoinsChanged?.Invoke(currentCoins);
+
+        Debug.Log(
+            $"PlayerCoinsManager: Loaded from server. Coins={currentCoins}"
+        );
+    }
+
     public void AddCoins(int amount)
     {
         if (amount <= 0)
@@ -91,6 +111,18 @@ public class PlayerCoinsManager : MonoBehaviour
 
         UpdateCoinsUI();
         OnCoinsChanged?.Invoke(currentCoins);
+    }
+
+    // SCRUM-325: Check whether the player can pay an amount.
+    public bool HasEnoughCoins(int amount)
+    {
+        return amount >= 0 && currentCoins >= amount;
+    }
+
+    // SCRUM-326: How many more Coins are needed for an amount.
+    public int GetMissingCoins(int amount)
+    {
+        return Mathf.Max(0, amount - currentCoins);
     }
 
     public bool TrySpendCoins(int amount)

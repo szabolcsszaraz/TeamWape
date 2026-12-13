@@ -13,6 +13,9 @@ public class DevGameControlsUI : MonoBehaviour
     [Header("Optional Status Text")]
     [SerializeField] private TMP_Text statusText;
 
+    [Header("Next Day Warning")]
+    [SerializeField] private NewDayWarningUI nextDayWarning;
+
     private DayStateManager dayManager;
     private WaveManager waveManager;
 
@@ -67,7 +70,18 @@ public class DevGameControlsUI : MonoBehaviour
 
     private void StartNextDay()
     {
-        if (dayManager == null)
+        if (dayManager == null || !dayManager.IsPassivePhase)
+            return;
+
+        if (nextDayWarning != null && nextDayWarning.TryShow(AdvanceToNextDay))
+            return;
+
+        AdvanceToNextDay();
+    }
+
+    private void AdvanceToNextDay()
+    {
+        if (dayManager == null || !dayManager.IsPassivePhase)
             return;
 
         dayManager.StartNextDay();
@@ -76,6 +90,9 @@ public class DevGameControlsUI : MonoBehaviour
 
     private void HandlePhaseChanged(DayPhase phase)
     {
+        if (phase == DayPhase.Active && nextDayWarning != null)
+            nextDayWarning.Close();
+
         UpdateUI();
     }
 

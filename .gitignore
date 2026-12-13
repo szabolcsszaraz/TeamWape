@@ -111,3 +111,6 @@ InitTestScene*.unity*
 
 # Visual Studio Code
 .vscode/
+
+# Backend secrets
+/backend/.env

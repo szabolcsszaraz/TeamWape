@@ -38,6 +38,27 @@ public class DayStateManager : MonoBehaviour
         StartActivePhase();
     }
 
+    // SCRUM-132: Load current day from MariaDB.
+    public void LoadFromServer(int day)
+    {
+        if (day < 1)
+        {
+            Debug.LogError(
+                "DayStateManager: Invalid server day."
+            );
+            return;
+        }
+
+        CurrentDay = day;
+
+        // For now, the saved day starts in Active Phase.
+        StartActivePhase();
+
+        Debug.Log(
+            $"DayStateManager: Loaded from server. Day={CurrentDay}"
+        );
+    }
+
     private void StartActivePhase()
     {
         CurrentPhase = DayPhase.Active;
@@ -69,7 +90,15 @@ public class DayStateManager : MonoBehaviour
     {
         if (!IsPassivePhase)
         {
-            Debug.LogWarning("Cannot start next day during Active Phase!");
+            Debug.LogWarning(
+                "Cannot start next day during Active Phase!"
+            );
+            return;
+        }
+
+        if (CurrentDay == int.MaxValue)
+        {
+            Debug.LogError("Maximum day reached.");
             return;
         }
 

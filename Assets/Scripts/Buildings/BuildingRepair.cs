@@ -1,132 +1,239 @@
-
 using System;
 using UnityEngine;
 
-// Goes on the building's parent object (e.g. "Pool"). Shows the ruins
-// until the player pays to repair it, then swaps to the working
-// version. The working version holds the ServiceBuilding, so the
-// service (and its need) only starts once the building is repaired.
 public class BuildingRepair : MonoBehaviour
 {
+    [Header("Backend")]
+    [SerializeField] private string buildingKey = "hotel_01";
+
     [Header("Versions")]
-    [Tooltip("Visible while the building is ruined.")]
     [SerializeField] private GameObject ruinsVersion;
-
-    [Tooltip("Visible after the repair (holds the ServiceBuilding).")]
     [SerializeField] private GameObject repairedVersion;
-
-    [Tooltip("Hidden while ruined, e.g. the building's ServiceStateCanvas.")]
     [SerializeField] private GameObject hideWhileRuined;
 
-    [Header("Repair")]
+    [Header("Repair (UI display; server sets actual costs)")]
     [SerializeField, Min(0)] private int repairCost = 100;
     [SerializeField, Min(0)] private int xpReward = 100;
-
-    [Tooltip("Tick for buildings that start already repaired.")]
     [SerializeField] private bool isRepaired;
+
+    [Header("Repair Timer")]
+    [SerializeField, Min(0f)] private float repairDuration = 30f;
+    [Header("Runtime")]
+    [SerializeField] private bool isRepairing;
+    [SerializeField, Min(0f)] private float repairRemainingTime;
+    [SerializeField, Min(0f)] private float repairTotalDuration;
+
+    [Header("Gem Skip Settings")]
+    [SerializeField, Min(0.1f)] private float secondsPerGem = 10f;
 
     private PlayerCoinsManager coinsManager;
     private ResortProgressionManager progressionManager;
+    private BuildingLevelRequirements levelRequirements;
+    private ResortUnlockManager unlockManager;
+    private ApiClient apiClient;
+    private bool hasServerState;
+    private bool requestPending;
+    private float nextRefresh;
+    private const float RefreshInterval = 5f;
 
+    public string BuildingKey => buildingKey;
     public int RepairCost => repairCost;
     public int XPReward => xpReward;
     public bool IsRepaired => isRepaired;
-
-    public string BuildingName => repairedVersion != null
-        ? repairedVersion.name
-        : name;
-
-    // Worker list of the working version (for the building panel).
-    // Either on the working model itself (Pool) or on the parent (Hotel).
+    public bool IsRepairing => isRepairing;
+    public float RepairDuration => repairDuration;
+    public float RepairRemainingTime => isRepairing ? Mathf.Max(0f, repairRemainingTime) : 0f;
+    public float RepairTotalDuration => isRepairing ? repairTotalDuration : 0f;
+    public float RepairProgress => !isRepairing ? 0f :
+        repairTotalDuration <= 0f ? 1f : Mathf.Clamp01(1f - repairRemainingTime / repairTotalDuration);
+    public float SecondsPerGem => secondsPerGem;
+    public int SkipRepairGemCost => isRepairing ? CalculateGemCost(RepairRemainingTime) : 0;
+    public int MinimumRequiredResortLevel => levelRequirements != null ? levelRequirements.MinimumRepairResortLevel : 1;
+    public bool MeetsResortLevelRequirement => MinimumRequiredResortLevel <= 1 ||
+        (progressionManager != null && progressionManager.CurrentLevel >= MinimumRequiredResortLevel);
+    public int MinimumRequiredCompletedWaves => levelRequirements != null ? levelRequirements.MinimumRepairCompletedWaves : 0;
+    public int CompletedWaves
+    {
+        get
+        {
+            if (unlockManager == null) unlockManager = FindFirstObjectByType<ResortUnlockManager>();
+            return unlockManager != null ? unlockManager.LastCompletedWave : 0;
+        }
+    }
+    public bool MeetsWaveRequirement => MinimumRequiredCompletedWaves <= 0 || CompletedWaves >= MinimumRequiredCompletedWaves;
+    public bool CanRepair => hasServerState && !requestPending && !isRepaired && !isRepairing &&
+        isActiveAndEnabled && MeetsResortLevelRequirement && MeetsWaveRequirement;
+    public bool CanAfford => CanRepair && coinsManager != null && coinsManager.CurrentCoins >= repairCost;
+    public string BuildingName => repairedVersion != null ? repairedVersion.name : name;
     public WorkerAssignment RepairedWorkerAssignment
     {
         get
         {
             WorkerAssignment assignment = repairedVersion != null
-                ? repairedVersion.GetComponentInChildren<WorkerAssignment>(true)
-                : null;
-
-            return assignment != null
-                ? assignment
-                : GetComponentInParent<WorkerAssignment>();
+                ? repairedVersion.GetComponentInChildren<WorkerAssignment>(true) : null;
+            return assignment != null ? assignment : GetComponentInParent<WorkerAssignment>();
         }
     }
 
-    public bool CanAfford =>
-        coinsManager != null && coinsManager.CurrentCoins >= repairCost;
-
     public event Action<BuildingRepair> OnRepaired;
+    public event Action<BuildingRepair> OnRepairStarted;
+    public event Action<BuildingRepair> OnRepairTimerChanged;
+    public event Action<BuildingRepair> OnRepairCompleted;
 
     private void Awake()
     {
         coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
         progressionManager = FindFirstObjectByType<ResortProgressionManager>();
-
+        levelRequirements = GetComponent<BuildingLevelRequirements>();
+        unlockManager = FindFirstObjectByType<ResortUnlockManager>();
+        apiClient = FindFirstObjectByType<ApiClient>();
+        isRepairing = false;
+        repairRemainingTime = repairTotalDuration = 0f;
+        hasServerState = false;
+        requestPending = false;
+        secondsPerGem = Mathf.Max(0.1f, secondsPerGem);
         ApplyVersion();
+    }
+
+    private void OnValidate()
+    {
+        repairCost = Mathf.Max(0, repairCost);
+        xpReward = Mathf.Max(0, xpReward);
+        repairDuration = Mathf.Max(0f, repairDuration);
+        secondsPerGem = Mathf.Max(0.1f, secondsPerGem);
+    }
+
+    private void Update()
+    {
+        if (!isRepairing) return;
+        if (repairRemainingTime > 0f)
+        {
+            repairRemainingTime = Mathf.Max(0f, repairRemainingTime - Time.unscaledDeltaTime);
+            OnRepairTimerChanged?.Invoke(this);
+        }
+        // Never complete repairs locally. Server awards the XP.
+        if (repairRemainingTime <= 0f && Time.unscaledTime >= nextRefresh && !requestPending)
+        {
+            nextRefresh = Time.unscaledTime + RefreshInterval;
+            apiClient?.RefreshPlayer();
+        }
+    }
+
+    public int CalculateGemCost(float secondsToSkip)
+    {
+        if (secondsToSkip <= 0f) return 0;
+        double gems = Math.Ceiling(secondsToSkip / Mathf.Max(0.1f, secondsPerGem));
+        return gems >= int.MaxValue ? int.MaxValue : (int)gems;
     }
 
     public bool TryRepair()
     {
-        if (isRepaired)
+        if (!CanRepair || apiClient == null)
         {
+            Debug.LogWarning($"{name}: Repair not available or backend not ready.", this);
             return false;
         }
-
-        if (coinsManager == null)
-        {
-            Debug.LogError($"{name}: PlayerCoinsManager not found!", this);
-            return false;
-        }
-
-        if (!coinsManager.TrySpendCoins(repairCost))
-        {
-            Debug.Log(
-                $"{name}: Not enough coins to repair " +
-                $"({coinsManager.CurrentCoins}/{repairCost}).",
-                this
-            );
-            return false;
-        }
-
-        isRepaired = true;
-        ApplyVersion();
-
-        if (progressionManager != null)
-        {
-            progressionManager.AddXP(xpReward);
-        }
-
-        Debug.Log(
-            $"{BuildingName} repaired for {repairCost} coins, " +
-            $"+{xpReward} XP.",
-            this
-        );
-
-        OnRepaired?.Invoke(this);
+        requestPending = true;
+        apiClient.RequestBuildingRepair(buildingKey,
+            result =>
+            {
+                requestPending = false;
+                if (result == null || result.status != "ok" || result.building_key != buildingKey ||
+                    result.coins_remaining < 0 || result.duration_seconds < 0)
+                {
+                    apiClient.RefreshPlayer();
+                    return;
+                }
+                coinsManager?.LoadFromServer(result.coins_remaining);
+                isRepairing = true;
+                repairRemainingTime = repairTotalDuration = result.duration_seconds;
+                nextRefresh = Time.unscaledTime + RefreshInterval;
+                ApplyVersion();
+                OnRepairStarted?.Invoke(this);
+                OnRepairTimerChanged?.Invoke(this);
+                Debug.Log($"{name}: Server approved repair, {result.duration_seconds}s.", this);
+            },
+            error =>
+            {
+                requestPending = false;
+                Debug.LogWarning($"{name}: Repair failed: {error}", this);
+                apiClient.RefreshPlayer();
+            });
         return true;
+    }
+
+    public bool TrySkipRepairWithGems(PlayerGemsManager gemsManager)
+    {
+        if (!hasServerState || !isRepairing || isRepaired || requestPending ||
+            !isActiveAndEnabled || apiClient == null || gemsManager == null) return false;
+        if (repairRemainingTime <= 0f)
+        {
+            apiClient.RefreshPlayer();
+            return false;
+        }
+        requestPending = true;
+        apiClient.RequestBuildingRepairSkip(buildingKey,
+            result =>
+            {
+                requestPending = false;
+                if (result == null || result.status != "ok" || result.building_key != buildingKey ||
+                    result.gems_spent < 0 || result.gems_remaining < 0)
+                {
+                    apiClient.RefreshPlayer();
+                    return;
+                }
+                gemsManager.LoadFromServer(result.gems_remaining);
+                apiClient.RefreshPlayer();
+                Debug.Log($"{name}: Server approved repair skip for {result.gems_spent} Gems.", this);
+            },
+            error =>
+            {
+                requestPending = false;
+                Debug.LogWarning($"{name}: Repair skip failed: {error}", this);
+                apiClient.RefreshPlayer();
+            });
+        return true;
+    }
+
+    public void LoadFromServer(PlayerBuildingData data)
+    {
+        if (data == null || data.building_key != buildingKey) return;
+        if (data.repair_status != "completed" && data.repair_status != "not_started" && data.repair_status != "in_progress")
+        {
+            Debug.LogError($"{name}: Invalid repair status: {data.repair_status}", this);
+            return;
+        }
+        bool wasRepaired = isRepaired;
+        bool wasRepairing = isRepairing;
+        isRepaired = data.repair_status == "completed";
+        isRepairing = data.repair_status == "in_progress" && data.is_repairing;
+        hasServerState = true;
+        repairRemainingTime = isRepairing ? Mathf.Max(0f, data.repair_remaining_seconds) : 0f;
+        repairTotalDuration = isRepairing ? Mathf.Max(repairRemainingTime, repairDuration) : 0f;
+        nextRefresh = Time.unscaledTime + RefreshInterval;
+        ApplyVersion();
+        OnRepairTimerChanged?.Invoke(this);
+        if (!wasRepaired && isRepaired) OnRepaired?.Invoke(this);
+        if (wasRepairing && !isRepairing && isRepaired) OnRepairCompleted?.Invoke(this);
+        Debug.Log($"{name}: Repair loaded. Status={data.repair_status}, Remaining={repairRemainingTime:0}s", this);
     }
 
     private void ApplyVersion()
     {
-        if (ruinsVersion != null)
-        {
-            ruinsVersion.SetActive(!isRepaired);
-        }
-
-        if (repairedVersion != null)
-        {
-            repairedVersion.SetActive(isRepaired);
-        }
-
-        if (hideWhileRuined != null)
-        {
-            hideWhileRuined.SetActive(isRepaired);
-        }
+        if (ruinsVersion != null) ruinsVersion.SetActive(!isRepaired);
+        if (repairedVersion != null) repairedVersion.SetActive(isRepaired);
+        if (hideWhileRuined != null) hideWhileRuined.SetActive(isRepaired);
     }
 
     [ContextMenu("Test / Repair")]
     private void TestRepair()
     {
-        TryRepair();
+        if (Application.isPlaying) TryRepair();
+    }
+
+    [ContextMenu("Test / Show Repair Gem Cost")]
+    private void TestShowRepairGemCost()
+    {
+        Debug.Log($"{name}: Remaining={RepairRemainingTime:0}s, Estimated Gems={SkipRepairGemCost}", this);
     }
 }
