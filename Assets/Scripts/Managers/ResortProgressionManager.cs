@@ -90,7 +90,8 @@ public class ResortProgressionManager : MonoBehaviour
             return;
         }
 
-        performanceTracker.OnWaveResultStored += HandleWaveResultStored;
+        if (FindFirstObjectByType<ApiClient>() == null)
+            performanceTracker.OnWaveResultStored += HandleWaveResultStored;
 
         Debug.Log(
             "ResortProgressionManager: Connected to ServicePerformanceTracker."

@@ -68,11 +68,22 @@ public class ResortRatingManager : MonoBehaviour
             return;
         }
 
-        performanceTracker.OnWaveResultStored += HandleWaveResultStored;
+        if (FindFirstObjectByType<ApiClient>() == null)
+            performanceTracker.OnWaveResultStored += HandleWaveResultStored;
 
         Debug.Log(
             "ResortRatingManager: Connected to ServicePerformanceTracker."
         );
+    }
+
+    public void LoadFromServer(float rating)
+    {
+        if (Mathf.Approximately(currentRating, rating))
+            return;
+
+        ratingChange = rating - currentRating;
+        calculatedNewRating = currentRating = rating;
+        OnRatingChanged?.Invoke(currentRating);
     }
 
     private void HandleWaveResultStored(

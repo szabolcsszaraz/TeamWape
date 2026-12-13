@@ -9,6 +9,10 @@ require_once __DIR__ . '/../src/PlayerRepository.php';
 require_once __DIR__ . '/../src/ApiAuthentication.php';
 require_once __DIR__ . '/../src/BuildingProgression.php';
 require_once __DIR__ . '/../src/BuildingRepairProgression.php';
+require_once __DIR__ . '/../src/WaveProgression.php';
+require_once __DIR__ . '/../src/BuildingActionReceipt.php';
+require_once __DIR__ . '/../src/GardenProgression.php';
+require_once __DIR__ . '/../src/InventoryProgression.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -39,10 +43,14 @@ $allowed = [
     '/api/health' => 'GET',
     '/api/health/db' => 'GET',
     '/api/player' => 'GET',
+    '/api/waves/complete' => 'POST',
     '/api/buildings/upgrade' => 'POST',
     '/api/buildings/skip-upgrade' => 'POST',
     '/api/buildings/repair' => 'POST',
     '/api/buildings/skip-repair' => 'POST',
+    '/api/production/collect' => 'POST',
+    '/api/production/upgrade' => 'POST',
+    '/api/inventory/convert' => 'POST',
 ];
 
 if (!isset($allowed[$path])) {
@@ -87,28 +95,51 @@ try {
 } catch (JsonException $e) {
     $reply(400, ['status'=>'error','message'=>'Invalid JSON body']);
 }
-if (!is_array($body) || !isset($body['building_key']) || !is_string($body['building_key']) ||
-    !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key'])) {
+$isWaveCompletion = $path === '/api/waves/complete';
+$isConversion = $path === '/api/inventory/convert';
+$requiresReceipt = $isConversion || str_starts_with($path, '/api/production/');
+$ingredient = $body['ingredient_type'] ?? null;
+if ($isConversion && (!is_int($ingredient) || $ingredient < 0 || $ingredient > 4)) {
+    $reply(400, ['status'=>'error','message'=>'Invalid ingredient_type']);
+}
+if (!$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
+    !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key']))) {
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
+}
+
+$requestId = $body['request_id'] ?? null;
+if (!$isWaveCompletion && ($requiresReceipt || array_key_exists('request_id', $body)) &&
+    (!is_string($requestId) || !preg_match('/^[a-f0-9]{32}$/D', $requestId))) {
+    $reply(400, ['status'=>'error','message'=>'Invalid request_id']);
 }
 
 try {
     $db = Database::connect();
-    $key = $body['building_key'];
-    $result = match ($path) {
+    if ($isWaveCompletion) {
+        $reply(200, WaveProgression::complete($db, 1, is_array($body) ? $body : []));
+    }
+
+    $key = $isConversion ? 'ingredient_' . $ingredient : $body['building_key'];
+    $operation = static fn() => match ($path) {
         '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, 1, $key),
         '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, 1, $key),
         '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, 1, $key),
         '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, 1, $key),
+        '/api/production/collect' => GardenProgression::collect($db, 1, $key),
+        '/api/production/upgrade' => GardenProgression::upgrade($db, 1, $key),
+        '/api/inventory/convert' => InventoryProgression::convert($db, 1, $ingredient),
     };
+    $result = $requestId === null
+        ? $operation()
+        : BuildingActionReceipt::execute($db, 1, $requestId, $path, $key, $operation);
     $reply(200, $result);
 } catch (InvalidArgumentException $e) {
-    $reply(400, ['status'=>'error','message'=>'Unknown building']);
+    $reply(400, ['status'=>'error','message'=>$isWaveCompletion ? 'Invalid wave result' : 'Unknown building']);
 } catch (DomainException $e) {
     $message = $e->getMessage();
     $code = in_array($message, ['Player not found', 'Player progression not found', 'Building not found'], true) ? 404 : 409;
     $reply($code, ['status'=>'error','message'=>$message]);
 } catch (PDOException | RuntimeException $e) {
-    error_log('Building action: ' . $e->getMessage());
-    $reply(503, ['status'=>'error','message'=>'Building action unavailable']);
+    error_log('Game action: ' . $e->getMessage());
+    $reply(503, ['status'=>'error','message'=>$isWaveCompletion ? 'Wave completion unavailable' : 'Building action unavailable']);
 }

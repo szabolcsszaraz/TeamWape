@@ -7793,7 +7793,6 @@ GameObject:
   m_Component:
   - component: {fileID: 874014250}
   - component: {fileID: 874014249}
-  - component: {fileID: 874014251}
   m_Layer: 0
   m_Name: RestaurantQueue
   m_TagString: Untagged
@@ -7829,46 +7828,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 610279507}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &874014251
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 874014248}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 108bd5949273b89f11f9af84a0c62cea, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::ServiceBuilding
-  serviceNeed: 1
-  seats: 3
-  serviceTime: 12
-  serviceTimeVariance: 0.33
-  qualityStars: 2
-  requiresWorkers: 1
-  hasWorker: 1
-  noWorkerUtilization: 0.33
-  additionalWorkerBonus: 0.5
-  serviceQueue: {fileID: 874014249}
-  energyBoostDuration: 30
-  energyBoostMultiplier: 1.5
-  energyBoostSecondsPerGem: 10
-  isEnergyBoostActive: 0
-  energyBoostRemainingTime: 0
-  lastEnergyBoostUsedDay: -1
-  occupiedSeats: 0
-  servedThisWave: 0
-  waitingRequests: 0
-  totalLoad: 0
-  loadRatio: 0
-  isOverloaded: 0
-  currentState: 0
-  assignedWorkerCount: 0
-  isMissingRequiredWorkers: 0
-  canOperate: 0
-  buildingPerformanceMultiplier: 0
-  effectiveServiceTime: 0
 --- !u!1 &880442711
 GameObject:
   m_ObjectHideFlags: 0
@@ -12525,7 +12484,6 @@ GameObject:
   - component: {fileID: 1352161074}
   - component: {fileID: 1352161073}
   - component: {fileID: 1352161072}
-  - component: {fileID: 1352161077}
   m_Layer: 0
   m_Name: ServiceStateCanvasPool
   m_TagString: Untagged
@@ -12643,18 +12601,6 @@ RectTransform:
   m_AnchoredPosition: {x: -5.713545, y: 3.8773003}
   m_SizeDelta: {x: 100, y: 100}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1352161077
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1352161071}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: cb6b39779b6b30248a9969c8cced242c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::BuildingRepairUI
 --- !u!1 &1353272495
 GameObject:
   m_ObjectHideFlags: 0
@@ -17616,7 +17562,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: -1715, y: -20}
+  m_AnchoredPosition: {x: -1586.8, y: -20}
   m_SizeDelta: {x: 280, y: 90}
   m_Pivot: {x: 0, y: 1}
 --- !u!114 &1682496125
@@ -20334,7 +20280,6 @@ GameObject:
   - component: {fileID: 1945833104}
   - component: {fileID: 1945833103}
   - component: {fileID: 1945833102}
-  - component: {fileID: 1945833101}
   m_Layer: 0
   m_Name: ServiceStateCanvasPool
   m_TagString: Untagged
@@ -20342,18 +20287,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1945833101
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1945833100}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: cb6b39779b6b30248a9969c8cced242c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::BuildingRepairUI
 --- !u!114 &1945833102
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -22851,6 +22784,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GardenProduction
   configuration: {fileID: 11400000, guid: 30d38e754e4a5ee40b8422bebb50b481, type: 2}
+  buildingKey: garden_01
   currentLevel: 1
   elapsedSeconds: 0
 --- !u!114 &1514804674790032140
@@ -23001,6 +22935,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GardenProduction
   configuration: {fileID: 11400000, guid: a780e964e6696ea4292296eff6589893, type: 2}
+  buildingKey: animal_01
   currentLevel: 1
   elapsedSeconds: 0
 --- !u!114 &2684791318781633286

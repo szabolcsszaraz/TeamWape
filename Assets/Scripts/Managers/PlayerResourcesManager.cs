@@ -42,6 +42,8 @@ public class PlayerResourcesManager : MonoBehaviour
 
     [Header("Runtime State")]
     [SerializeField] private int currentResources;
+    private ApiClient apiClient;
+    private bool conversionPending;
 
     public int CurrentResources => currentResources;
     public IReadOnlyList<ConversionRate> ConversionRates => conversionRates;
@@ -51,6 +53,7 @@ public class PlayerResourcesManager : MonoBehaviour
     private void Awake()
     {
         currentResources = Mathf.Max(0, startingResources);
+        apiClient = FindFirstObjectByType<ApiClient>();
     }
 
     public bool CanConvert(IngredientType ingredient)
@@ -64,11 +67,24 @@ public class PlayerResourcesManager : MonoBehaviour
         ConversionRate rate = FindRate(ingredient);
         PlayerIngredientInventory inventory = PlayerIngredientInventory.Instance;
 
-        if (!CanConvert(rate, inventory) ||
-            !inventory.TryRemoveIngredient(ingredient, rate.IngredientAmount))
-        {
+        if (!CanConvert(rate, inventory))
             return false;
+
+        if (apiClient != null)
+        {
+            conversionPending = true;
+            apiClient.RequestIngredientConversion(ingredient,
+                () => conversionPending = false,
+                error =>
+                {
+                    conversionPending = false;
+                    Debug.LogWarning("[Resources] " + error, this);
+                });
+            return true;
         }
+
+        if (!inventory.TryRemoveIngredient(ingredient, rate.IngredientAmount))
+            return false;
 
         currentResources += rate.ResourceAmount;
         OnResourcesChanged?.Invoke(currentResources);
@@ -82,6 +98,16 @@ public class PlayerResourcesManager : MonoBehaviour
         );
     }
 
+
+    public void LoadConversionRates(ConversionRateData[] rates)
+    {
+        conversionRates.Clear();
+        foreach (ConversionRateData rate in rates)
+        {
+            conversionRates.Add(new ConversionRate(
+                (IngredientType)rate.ingredient_type, rate.ingredient_amount, rate.resource_amount));
+        }
+    }
 
     // SCRUM-132: Load Resources from the backend.
     public void LoadFromServer(int resources)
@@ -107,6 +133,8 @@ public class PlayerResourcesManager : MonoBehaviour
     private bool CanConvert(ConversionRate rate, PlayerIngredientInventory inventory)
     {
         return isActiveAndEnabled &&
+            !conversionPending &&
+            (apiClient == null || apiClient.CanSendProductionAction) &&
             rate != null &&
             inventory != null &&
             rate.IngredientAmount > 0 &&

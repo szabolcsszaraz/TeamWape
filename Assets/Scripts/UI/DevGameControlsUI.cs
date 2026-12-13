@@ -18,11 +18,13 @@ public class DevGameControlsUI : MonoBehaviour
 
     private DayStateManager dayManager;
     private WaveManager waveManager;
+    private ApiClient apiClient;
 
     private void Start()
     {
         dayManager = DayStateManager.Instance;
         waveManager = WaveManager.Instance;
+        apiClient = FindFirstObjectByType<ApiClient>();
 
         if (dayManager == null || waveManager == null)
         {
@@ -46,6 +48,8 @@ public class DevGameControlsUI : MonoBehaviour
         dayManager.OnDayChanged += HandleDayChanged;
 
         waveManager.OnWaveStarted += HandleWaveStarted;
+        if (apiClient != null)
+            apiClient.OnProgressStatusChanged += UpdateUI;
 
         UpdateUI();
     }
@@ -64,6 +68,12 @@ public class DevGameControlsUI : MonoBehaviour
         if (dayManager == null)
             return;
 
+        if (apiClient != null && !apiClient.IsPlayerLoaded)
+        {
+            apiClient.RefreshPlayer();
+            return;
+        }
+
         dayManager.StartPassivePhase();
         UpdateUI();
     }
@@ -72,6 +82,12 @@ public class DevGameControlsUI : MonoBehaviour
     {
         if (dayManager == null || !dayManager.IsPassivePhase)
             return;
+
+        if (apiClient != null && apiClient.HasPendingWave)
+        {
+            apiClient.RetryWaveSave();
+            return;
+        }
 
         if (nextDayWarning != null && nextDayWarning.TryShow(AdvanceToNextDay))
             return;
@@ -116,6 +132,7 @@ public class DevGameControlsUI : MonoBehaviour
 
         bool canStartWave =
             isActive &&
+            dayManager.CanPlay &&
             !waveManager.IsWaveActive;
 
         if (startWaveButton != null)
@@ -130,7 +147,7 @@ public class DevGameControlsUI : MonoBehaviour
 
         if (nextDayButton != null)
         {
-            nextDayButton.interactable = isPassive;
+            nextDayButton.interactable = isPassive && (apiClient == null || !apiClient.IsWaveSaving);
         }
 
         if (statusText != null)
@@ -139,11 +156,16 @@ public class DevGameControlsUI : MonoBehaviour
                 $"Day: {dayManager.CurrentDay}\n" +
                 $"Phase: {dayManager.CurrentPhase}\n" +
                 $"Wave: {waveManager.CurrentWave}";
+            if (apiClient != null && !string.IsNullOrEmpty(apiClient.ProgressStatus))
+                statusText.text += $"\n{apiClient.ProgressStatus}";
         }
     }
 
     private void OnDestroy()
     {
+        if (apiClient != null)
+            apiClient.OnProgressStatusChanged -= UpdateUI;
+
         if (startWaveButton != null)
             startWaveButton.onClick.RemoveListener(StartWave);
 

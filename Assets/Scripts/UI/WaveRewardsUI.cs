@@ -42,6 +42,7 @@ public class WaveRewardsUI : MonoBehaviour
     private TMP_Text levelRewardText;
 
     private WaveRewardsData lastRewardsData;
+    private ApiClient apiClient;
     private int lastProcessedWave = -1;
 
     public WaveRewardsData LastRewardsData => lastRewardsData;
@@ -96,8 +97,11 @@ public class WaveRewardsUI : MonoBehaviour
             return;
         }
 
-        performanceTracker.OnWaveResultStored +=
-            HandleWaveResultStored;
+        apiClient = FindFirstObjectByType<ApiClient>();
+        if (apiClient != null)
+            apiClient.OnWaveSaved += HandleWaveSaved;
+        else
+            performanceTracker.OnWaveResultStored += HandleWaveResultStored;
 
         dayStateManager.OnPhaseChanged +=
             HandlePhaseChanged;
@@ -128,21 +132,36 @@ public class WaveRewardsUI : MonoBehaviour
         if (dayStateManager.CurrentPhase == DayPhase.Active)
             yield break;
 
-        lastRewardsData = new WaveRewardsData(
+        ShowRewards(new WaveRewardsData(
             waveNumber,
             rewardManager.LastCalculatedReward,
             progressionManager.LastCalculatedXP,
             ratingManager.CurrentRating,
             progressionManager.CurrentLevel
-        );
+        ));
+    }
 
-        UpdateRewardsText(lastRewardsData);
+    private void HandleWaveSaved(WaveCompletionResponse result)
+    {
+        if (dayStateManager.IsPassivePhase)
+        {
+            ShowRewards(new WaveRewardsData(
+                result.wave_number, result.coins_awarded, result.xp_awarded,
+                result.resort_rating, result.resort_level
+            ));
+        }
+    }
+
+    private void ShowRewards(WaveRewardsData rewards)
+    {
+        lastRewardsData = rewards;
+        UpdateRewardsText(rewards);
 
         // Show alongside Daily Summary.
         rewardsPanel.SetActive(true);
 
         Debug.Log(
-            $"WaveRewardsUI: Wave {waveNumber} rewards ready. " +
+            $"WaveRewardsUI: Wave {rewards.waveNumber} rewards ready. " +
             $"Coins=+{lastRewardsData.earnedCoins}, " +
             $"XP=+{lastRewardsData.earnedXP}, " +
             $"Rating={lastRewardsData.resortRating:F1}%, " +
@@ -181,6 +200,9 @@ public class WaveRewardsUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (apiClient != null)
+            apiClient.OnWaveSaved -= HandleWaveSaved;
+
         if (performanceTracker != null)
         {
             performanceTracker.OnWaveResultStored -=

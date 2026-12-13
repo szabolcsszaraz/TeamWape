@@ -11,7 +11,9 @@ COPY public/ /app/public/
 COPY src/ /app/src/
 COPY database/ /app/database/
 COPY config/ /app/config/
+COPY scripts/reset_demo_player.php /app/scripts/reset_demo_player.php
+COPY scripts/init_demo_player.php /app/scripts/init_demo_player.php
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "php /app/database/migrate.php && exec php -S 0.0.0.0:8080 -t public public/index.php"]
+CMD ["sh", "-c", "php /app/database/migrate.php && php /app/scripts/init_demo_player.php && exec php -S 0.0.0.0:8080 -t public public/index.php"]

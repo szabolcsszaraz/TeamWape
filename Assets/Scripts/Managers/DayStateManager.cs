@@ -17,6 +17,8 @@ public class DayStateManager : MonoBehaviour
 
     public bool IsActivePhase => CurrentPhase == DayPhase.Active;
     public bool IsPassivePhase => CurrentPhase == DayPhase.Passive;
+    private ApiClient apiClient;
+    public bool CanPlay => apiClient == null || apiClient.IsPlayerLoaded;
 
     public event Action<DayPhase> OnPhaseChanged;
     public event Action<int> OnDayChanged;
@@ -34,6 +36,7 @@ public class DayStateManager : MonoBehaviour
 
     private void Start()
     {
+        apiClient = FindFirstObjectByType<ApiClient>();
         CurrentDay = 1;
         StartActivePhase();
     }
@@ -72,7 +75,7 @@ public class DayStateManager : MonoBehaviour
     [ContextMenu("Test Passive Phase")]
     public void StartPassivePhase()
     {
-        if (!IsActivePhase)
+        if (!IsActivePhase || !CanPlay)
         {
             Debug.LogWarning("Cannot start Passive Phase!");
             return;
@@ -88,7 +91,7 @@ public class DayStateManager : MonoBehaviour
     [ContextMenu("Test Next Day")]
     public void StartNextDay()
     {
-        if (!IsPassivePhase)
+        if (!IsPassivePhase || !CanPlay || (apiClient != null && apiClient.HasPendingWave))
         {
             Debug.LogWarning(
                 "Cannot start next day during Active Phase!"
