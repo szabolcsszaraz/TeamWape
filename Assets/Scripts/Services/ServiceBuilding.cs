@@ -3,11 +3,11 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// SCRUM-104: Possible service states
 public enum ServiceLoadState
 {
     Normal,
-    Overloaded
+    Overloaded,
+    Inactive
 }
 
 public class ServiceBuilding : MonoBehaviour
@@ -16,29 +16,37 @@ public class ServiceBuilding : MonoBehaviour
     [SerializeField]
     private GuestNeedType serviceNeed = GuestNeedType.Rooms;
 
-    [Tooltip("How many units can be served at the same time.")]
     [SerializeField, Min(1)]
     private int seats = 3;
 
-    [Tooltip("Seconds to serve one unit with a worker assigned.")]
     [SerializeField, Min(0.1f)]
     private float serviceTime = 12f;
 
+    [Tooltip("Random spread of each service's time: 0.33 turns a " +
+             "7.5 s Service Time into 5-10 s.")]
+    [SerializeField, Range(0f, 0.9f)]
+    private float serviceTimeVariance = 0.33f;
+
     [Header("Quality")]
-    [Tooltip("Service quality (e.g. chef stars). Used by the rating later.")]
     [SerializeField, Range(1, 5)]
     private int qualityStars = 2;
 
-    [Header("Worker")]
+    [Header("Worker Requirements")]
+    [SerializeField]
+    private bool requiresWorkers = true;
+
+    [Header("Worker - Legacy Settings")]
     [SerializeField]
     private bool hasWorker = true;
 
-    [Tooltip("Service speed multiplier without a worker.")]
     [SerializeField, Range(0.01f, 1f)]
     private float noWorkerUtilization = 0.33f;
 
+    [Header("Worker Performance")]
+    [SerializeField, Min(0f)]
+    private float additionalWorkerBonus = 0.5f;
+
     [Header("Queue (optional)")]
-    [Tooltip("Mirrors this need's waiting count, so QueueWarningUI works.")]
     [SerializeField]
     private ServiceQueue serviceQueue;
 
@@ -54,26 +62,48 @@ public class ServiceBuilding : MonoBehaviour
     [Header("Overload Debug")]
     [SerializeField] private bool isOverloaded;
 
-    // SCRUM-104: Current service state
     [Header("Service State")]
     [SerializeField]
-    private ServiceLoadState currentState = ServiceLoadState.Normal;
+    private ServiceLoadState currentState =
+        ServiceLoadState.Normal;
+
+    [Header("Worker Requirement Debug")]
+    [SerializeField] private int assignedWorkerCount;
+    [SerializeField] private bool isMissingRequiredWorkers;
+    [SerializeField] private bool canOperate;
+
+    [Header("Performance Debug")]
+    [SerializeField] private float buildingPerformanceMultiplier;
+    [SerializeField] private float effectiveServiceTime;
 
     private class ActiveService
     {
         public float RemainingTime;
         public float WaitTime;
+        public GuestServiceTicket Ticket;
     }
 
     private readonly List<ActiveService> activeServices = new();
 
+    private readonly HashSet<WorkerData> observedWorkers = new();
+
     private GuestNeedsManager needsManager;
+    private WorkerAssignment workerAssignment;
 
     public GuestNeedType ServiceNeed => serviceNeed;
     public int Seats => seats;
     public float ServiceTime => serviceTime;
     public int QualityStars => qualityStars;
+
+    public bool RequiresWorkers => requiresWorkers;
     public bool HasWorker => hasWorker;
+
+    public int AssignedWorkerCount => assignedWorkerCount;
+    public bool IsMissingRequiredWorkers =>
+        isMissingRequiredWorkers;
+
+    public bool CanOperate => canOperate;
+
     public int OccupiedSeats => activeServices.Count;
     public int ServedThisWave => servedThisWave;
 
@@ -82,24 +112,227 @@ public class ServiceBuilding : MonoBehaviour
     public float LoadRatio => loadRatio;
 
     public bool IsOverloaded => isOverloaded;
-
-    // SCRUM-104: Public state
     public ServiceLoadState CurrentState => currentState;
 
-    public float Utilization =>
-        hasWorker ? 1f : noWorkerUtilization;
+    public float BuildingPerformanceMultiplier =>
+        buildingPerformanceMultiplier;
+
+    public float EffectiveServiceTime => effectiveServiceTime;
+
+    public float Utilization => buildingPerformanceMultiplier;
 
     public event Action<ServiceBuilding, float> OnUnitServed;
 
-    // SCRUM-104: Notify other systems when the state changes
+    public event Action<ServiceBuilding> OnBuildingStatsChanged;
+
     public event Action<ServiceBuilding, ServiceLoadState>
         OnServiceStateChanged;
+
+    public event Action<ServiceBuilding, float>
+        OnPerformanceChanged;
 
     private void Awake()
     {
         if (serviceQueue == null)
         {
             serviceQueue = GetComponent<ServiceQueue>();
+        }
+
+        workerAssignment = GetComponent<WorkerAssignment>();
+
+        if (requiresWorkers && workerAssignment == null)
+        {
+            Debug.LogWarning(
+                $"{name}: Requires Workers is enabled, " +
+                "but WorkerAssignment is missing!",
+                this
+            );
+        }
+
+        RefreshWorkerRequirement();
+    }
+
+    private void OnEnable()
+    {
+        if (workerAssignment == null)
+        {
+            workerAssignment = GetComponent<WorkerAssignment>();
+        }
+
+        if (workerAssignment != null)
+        {
+            workerAssignment.OnWorkersChanged -= HandleWorkersChanged;
+            workerAssignment.OnWorkersChanged += HandleWorkersChanged;
+        }
+
+        RefreshWorkerRequirement();
+    }
+
+    private void OnDisable()
+    {
+        if (workerAssignment != null)
+        {
+            workerAssignment.OnWorkersChanged -= HandleWorkersChanged;
+        }
+
+        UnsubscribeFromWorkers();
+    }
+
+    private void HandleWorkersChanged(WorkerAssignment assignment)
+    {
+        if (assignment != workerAssignment)
+            return;
+
+        RefreshWorkerRequirement();
+    }
+
+    private void RefreshWorkerRequirement()
+    {
+        bool wasOperating = canOperate;
+
+        assignedWorkerCount = workerAssignment != null
+            ? workerAssignment.AssignedWorkerCount
+            : 0;
+
+        isMissingRequiredWorkers =
+            requiresWorkers && assignedWorkerCount == 0;
+
+        canOperate = !isMissingRequiredWorkers;
+
+        RefreshWorkerSubscriptions();
+        RecalculateBuildingPerformance();
+        UpdateCurrentServiceState();
+
+        if (wasOperating != canOperate)
+        {
+            Debug.Log(
+                $"{name}: Service operation " +
+                (canOperate ? "RESUMED" : "PAUSED") +
+                $" (Workers: {assignedWorkerCount})",
+                this
+            );
+        }
+    }
+
+    // SCRUM-24: Subscribe to changes in workers'
+    // individual performance levels.
+    private void RefreshWorkerSubscriptions()
+    {
+        UnsubscribeFromWorkers();
+
+        if (workerAssignment == null || !isActiveAndEnabled)
+            return;
+
+        foreach (WorkerData worker in workerAssignment.AssignedWorkers)
+        {
+            if (worker == null)
+                continue;
+
+            if (observedWorkers.Add(worker))
+            {
+                worker.OnPerformanceLevelChanged +=
+                    HandleWorkerPerformanceChanged;
+            }
+        }
+    }
+
+    private void UnsubscribeFromWorkers()
+    {
+        foreach (WorkerData worker in observedWorkers)
+        {
+            if (worker != null)
+            {
+                worker.OnPerformanceLevelChanged -=
+                    HandleWorkerPerformanceChanged;
+            }
+        }
+
+        observedWorkers.Clear();
+    }
+
+    private void HandleWorkerPerformanceChanged(
+        WorkerData worker,
+        int newLevel)
+    {
+        if (workerAssignment == null ||
+            !workerAssignment.ContainsWorker(worker))
+        {
+            return;
+        }
+
+        RecalculateBuildingPerformance();
+    }
+
+    // SCRUM-24: Recalculate service speed based on
+    // assigned workers and their performance levels.
+    private void RecalculateBuildingPerformance()
+    {
+        float previousMultiplier = buildingPerformanceMultiplier;
+
+        if (!canOperate)
+        {
+            buildingPerformanceMultiplier = 0f;
+        }
+        else if (assignedWorkerCount == 0)
+        {
+            // Buildings that do not require assigned workers
+            // retain their previous standalone behavior.
+            buildingPerformanceMultiplier =
+                hasWorker ? 1f : noWorkerUtilization;
+        }
+        else
+        {
+            float performanceBonus = 0f;
+            int validWorkerCount = 0;
+
+            foreach (WorkerData worker in
+                     workerAssignment.AssignedWorkers)
+            {
+                if (worker == null)
+                    continue;
+
+                validWorkerCount++;
+
+                performanceBonus +=
+                    worker.PerformanceMultiplier - 1f;
+            }
+
+            if (validWorkerCount == 0)
+            {
+                buildingPerformanceMultiplier = 0f;
+            }
+            else
+            {
+                float workerCountBonus =
+                    Mathf.Max(0, validWorkerCount - 1) *
+                    additionalWorkerBonus;
+
+                buildingPerformanceMultiplier =
+                    1f + workerCountBonus + performanceBonus;
+            }
+        }
+
+        effectiveServiceTime =
+            buildingPerformanceMultiplier > 0f
+                ? serviceTime / buildingPerformanceMultiplier
+                : 0f;
+
+        if (!Mathf.Approximately(
+                previousMultiplier,
+                buildingPerformanceMultiplier))
+        {
+            Debug.Log(
+                $"{name}: Performance recalculated. " +
+                $"Workers: {assignedWorkerCount}, " +
+                $"Speed: x{buildingPerformanceMultiplier:0.00}, " +
+                $"Service time: {effectiveServiceTime:0.00}s",
+                this
+            );
+
+            OnPerformanceChanged?.Invoke(
+                this,
+                buildingPerformanceMultiplier
+            );
         }
     }
 
@@ -110,7 +343,8 @@ public class ServiceBuilding : MonoBehaviour
         if (needsManager == null)
         {
             Debug.LogError(
-                $"{name}: GuestNeedsManager not found!"
+                $"{name}: GuestNeedsManager not found!",
+                this
             );
 
             enabled = false;
@@ -120,32 +354,41 @@ public class ServiceBuilding : MonoBehaviour
         needsManager.UnlockNeed(serviceNeed);
         needsManager.OnNeedsReset += HandleNeedsReset;
 
+        UpdateCurrentServiceState();
+
         Debug.Log(
             $"{name}: serves {serviceNeed.ToDisplayName()} " +
             $"({seats} seats, {qualityStars} stars, " +
-            $"worker: {(hasWorker ? "yes" : "no")})"
+            $"workers: {assignedWorkerCount}, " +
+            $"speed: x{buildingPerformanceMultiplier:0.00})",
+            this
         );
     }
 
     private void Update()
     {
+        if (needsManager == null)
+            return;
+
         GuestNeed need = needsManager.GetNeed(serviceNeed);
 
-        UpdateActiveServices(need);
-        SeatWaitingUnits(need);
+        if (canOperate)
+        {
+            UpdateActiveServices(need);
+            SeatWaitingUnits(need);
+        }
+
         SyncServiceQueue(need);
 
         occupiedSeats = activeServices.Count;
 
         CalculateServiceLoad(need);
-        CheckOverloadCondition();
+        UpdateCurrentServiceState();
     }
 
-    // SCRUM-102: Calculate current load
     private void CalculateServiceLoad(GuestNeed need)
     {
         waitingRequests = need.WaitingCount;
-
         totalLoad = occupiedSeats + waitingRequests;
 
         loadRatio = seats > 0
@@ -153,38 +396,43 @@ public class ServiceBuilding : MonoBehaviour
             : 0f;
     }
 
-    // SCRUM-103: Detect overload
-    private void CheckOverloadCondition()
+    private void UpdateCurrentServiceState()
     {
-        bool newOverloadState = totalLoad > seats;
+        ServiceLoadState newState;
 
-        // SCRUM-104: Update service state
-        ServiceLoadState newState = newOverloadState
-            ? ServiceLoadState.Overloaded
-            : ServiceLoadState.Normal;
+        if (!canOperate)
+        {
+            newState = ServiceLoadState.Inactive;
+        }
+        else if (totalLoad > seats)
+        {
+            newState = ServiceLoadState.Overloaded;
+        }
+        else
+        {
+            newState = ServiceLoadState.Normal;
+        }
 
         UpdateServiceState(newState);
     }
 
-    // SCRUM-104: Dynamic state management
     private void UpdateServiceState(ServiceLoadState newState)
     {
         if (currentState == newState)
-        {
             return;
-        }
 
         currentState = newState;
 
         isOverloaded =
             currentState == ServiceLoadState.Overloaded;
 
-        // Notify subscribed systems
         OnServiceStateChanged?.Invoke(this, currentState);
 
         Debug.Log(
             $"{name}: Service state changed to {currentState}. " +
-            $"Load: {totalLoad}, Capacity: {seats}"
+            $"Load: {totalLoad}, Capacity: {seats}, " +
+            $"Workers: {assignedWorkerCount}",
+            this
         );
     }
 
@@ -195,26 +443,25 @@ public class ServiceBuilding : MonoBehaviour
         for (int i = activeServices.Count - 1; i >= 0; i--)
         {
             ActiveService service = activeServices[i];
+
             service.RemainingTime -= progress;
 
             if (service.RemainingTime > 0f)
-            {
                 continue;
-            }
 
             activeServices.RemoveAt(i);
 
-            if (!need.CompleteService())
-            {
+            // Also tells the tourist inside that it was served.
+            if (!need.CompleteService(service.Ticket))
                 continue;
-            }
 
             servedThisWave++;
 
             Debug.Log(
                 $"{name}: served 1 {serviceNeed.ToDisplayName()} " +
                 $"({need.ServedCount}/{need.TotalDemand}, " +
-                $"waited {service.WaitTime:0.0}s)"
+                $"waited {service.WaitTime:0.0}s)",
+                this
             );
 
             GuestSatisfactionManager.Instance?.RecordService(
@@ -230,12 +477,20 @@ public class ServiceBuilding : MonoBehaviour
     private void SeatWaitingUnits(GuestNeed need)
     {
         while (activeServices.Count < seats &&
-               need.TryStartService(Time.time, out float waitTime))
+               need.TryStartService(
+                   Time.time,
+                   out GuestServiceTicket ticket))
         {
+            float variance = UnityEngine.Random.Range(
+                1f - serviceTimeVariance,
+                1f + serviceTimeVariance
+            );
+
             activeServices.Add(new ActiveService
             {
-                RemainingTime = serviceTime,
-                WaitTime = waitTime
+                RemainingTime = serviceTime * variance,
+                WaitTime = ticket.WaitTime,
+                Ticket = ticket
             });
         }
     }
@@ -243,9 +498,7 @@ public class ServiceBuilding : MonoBehaviour
     private void SyncServiceQueue(GuestNeed need)
     {
         if (serviceQueue == null)
-        {
             return;
-        }
 
         while (serviceQueue.WaitingGuestCount < need.WaitingCount)
         {
@@ -255,9 +508,7 @@ public class ServiceBuilding : MonoBehaviour
         while (serviceQueue.WaitingGuestCount > need.WaitingCount)
         {
             if (!serviceQueue.RemoveGuest())
-            {
                 break;
-            }
         }
     }
 
@@ -272,9 +523,7 @@ public class ServiceBuilding : MonoBehaviour
         totalLoad = 0;
         loadRatio = 0f;
 
-        // Reset state and notify listeners if necessary
-        UpdateServiceState(ServiceLoadState.Normal);
-        isOverloaded = false;
+        UpdateCurrentServiceState();
     }
 
     private void OnDestroy()
@@ -283,6 +532,8 @@ public class ServiceBuilding : MonoBehaviour
         {
             needsManager.OnNeedsReset -= HandleNeedsReset;
         }
+
+        UnsubscribeFromWorkers();
     }
 
     [ContextMenu("Test / Toggle Worker")]
@@ -290,10 +541,49 @@ public class ServiceBuilding : MonoBehaviour
     {
         hasWorker = !hasWorker;
 
+        RefreshWorkerRequirement();
+
         Debug.Log(
-            $"{name}: worker " +
-            $"{(hasWorker ? "assigned" : "removed")}, " +
-            $"speed x{Utilization:0.00}"
+            $"{name}: legacy worker flag " +
+            $"{(hasWorker ? "enabled" : "disabled")}, " +
+            $"speed x{Utilization:0.00}",
+            this
         );
     }
+
+    public void ApplyUpgradeStats(
+    int newCapacity,
+    int newQualityStars,
+    float newServiceTime)
+{
+    seats = Mathf.Max(1, newCapacity);
+
+    qualityStars = Mathf.Clamp(newQualityStars, 1, 5);
+
+    serviceTime = Mathf.Max(0.1f, newServiceTime);
+
+    RecalculateBuildingPerformance();
+
+    if (needsManager != null)
+    {
+        GuestNeed need = needsManager.GetNeed(serviceNeed);
+
+        if (need != null)
+        {
+            occupiedSeats = activeServices.Count;
+            CalculateServiceLoad(need);
+        }
+    }
+
+    UpdateCurrentServiceState();
+
+    OnBuildingStatsChanged?.Invoke(this);
+
+    Debug.Log(
+        $"{name}: Building statistics updated. " +
+        $"Capacity: {seats}, " +
+        $"Quality: {qualityStars}, " +
+        $"Service time: {serviceTime}s"
+    );
+}
 }
