@@ -66,6 +66,16 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 | `player_sessions` | One token hash and UTC expiry per player |
 | `schema_migrations` | Applied migration filenames and checksums |
 
+## Offline progress
+
+On game launch and return to the foreground, Unity requests a player snapshot through `POST /api/player/resume`. A local exit timestamp is stored per session. The database limits the reported absence to the time since the last snapshot or heartbeat. Unity sends an activity heartbeat every 30 seconds while active. If the game crashes or the session changes, the last server timestamp is the fallback. The first snapshot establishes the baseline.
+
+Absences of at least 10 seconds enable automatic collection from the garden and animal building. One batch already ready at departure can be collected once. Production follows unlocked recipes and level speeds, carrying partial time into the next batch. [Offline settings](config/offline.php) bound the production interval and ingredients per absence. Repairs and upgrades finish on their normal deadlines. Waves, days and coin rewards do not advance automatically.
+
+The server locks the player, applies inventory credits, advances timers and records activity in the same transaction. The summary shows actual credited quantities. Repeating the request immediately returns current state without paying twice. If a response is lost after commit, the updated balance persists but the summary may be missed.
+
+To check the feature in SampleScene, enter Play Mode, wait for the player to load, exit and restart after 30 seconds. Check the welcome panel, dismiss it with Continue and compare the inventory. Ordinary player refreshes should leave automatic collection disabled.
+
 ## API
 
 Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Game requests require `Authorization: Bearer <player-session-token>`. Send POST bodies as `application/json`. The session determines the player. Query parameters and extra JSON fields are rejected.
@@ -75,6 +85,8 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | `GET /api/health` | — | `status`, `service` |
 | `GET /api/health/db` | — | `status`, `database` |
 | `GET /api/player` | — | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, and conversion rates |
+| `POST /api/player/activity` | Empty JSON object | `status` |
+| `POST /api/player/resume` | `away_seconds` as a nonnegative 32-bit integer | Player snapshot with optional `offline` summary |
 | `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
 | `POST /api/buildings/repair` | `building_key`, `request_id` | `status`, `building_key`, `coins_remaining`, `duration_seconds` |
 | `POST /api/buildings/upgrade` | `building_key`, `request_id` | Repair-start fields plus `current_level` and `target_level` |

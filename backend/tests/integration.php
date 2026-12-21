@@ -336,4 +336,5 @@ passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStat
 expect($initStatus, 0, 'Demo initialization can run twice');
 expect((int) player()['resources'], 155, 'Repeated initialization preserves progress');
 
+require __DIR__ . "/offline.php";
 echo "Backend integration tests passed.\n";
