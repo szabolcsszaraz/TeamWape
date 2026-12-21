@@ -18,8 +18,7 @@ trap 'exit 143' TERM
 
 export DB_HOST=127.0.0.1 DB_NAME=teamwape_integration DB_USER=root
 DB_PASSWORD=$(php -r 'echo bin2hex(random_bytes(24));')
-DEMO_API_TOKEN=$(php -r 'echo bin2hex(random_bytes(24));')
-export DB_PASSWORD DEMO_API_TOKEN
+export DB_PASSWORD
 
 docker run --rm -d --name "$container" -p 127.0.0.1::3306 \
     -e MARIADB_DATABASE="$DB_NAME" -e MARIADB_ROOT_PASSWORD="$DB_PASSWORD" \

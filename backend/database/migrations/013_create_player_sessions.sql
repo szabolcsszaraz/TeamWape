@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS player_sessions (
+    player_id BIGINT UNSIGNED PRIMARY KEY,
+    token_hash BINARY(32) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

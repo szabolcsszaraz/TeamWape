@@ -256,40 +256,44 @@ public class ApiClient : MonoBehaviour
             RefreshPlayer();
     }
 
+    // Keep retries tied to the same player until the next game launch.
+    [NonSerialized] private string sessionToken;
+
     private bool SetAuthorization(UnityWebRequest request, out string error)
     {
-#if UNITY_EDITOR
         if (!Uri.TryCreate(request.url, UriKind.Absolute, out Uri address) ||
             (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps) ||
             (address.Host != "localhost" && address.Host != "127.0.0.1" && address.Host != "[::1]") ||
             address.Port != 8080 || address.UserInfo.Length != 0)
         {
-            error = "Demo authentication requires the local API on port 8080.";
+            error = "Player authentication requires the local API on port 8080.";
             return false;
         }
 
-        // A redirect must never forward the local demo credential to a different host.
+        // A redirect must never forward the session token to a different host.
         request.redirectLimit = 0;
-        string demoToken = Environment.GetEnvironmentVariable("DEMO_API_TOKEN");
-        if (string.IsNullOrWhiteSpace(demoToken))
-            demoToken = ReadLocalDemoToken();
-
-        if (string.IsNullOrWhiteSpace(demoToken))
+        if (sessionToken == null)
         {
-            error = "Missing demo API token. See backend/README.md for local setup.";
-            return false;
+            string token = Environment.GetEnvironmentVariable("TEAMWAPE_PLAYER_TOKEN");
+#if UNITY_EDITOR
+            if (string.IsNullOrWhiteSpace(token))
+                token = ReadEditorToken();
+#endif
+            if (token == null || !System.Text.RegularExpressions.Regex.IsMatch(token, @"\A[a-f0-9]{64}\z"))
+            {
+                error = "Missing or invalid player session. See backend/README.md.";
+                return false;
+            }
+            sessionToken = token;
         }
-        request.SetRequestHeader("Authorization", "Bearer " + demoToken);
+
+        request.SetRequestHeader("Authorization", "Bearer " + sessionToken);
         error = null;
         return true;
-#else
-        error = "Demo authentication is available only in the Unity Editor.";
-        return false;
-#endif
     }
 
 #if UNITY_EDITOR
-    private static string ReadLocalDemoToken()
+    private static string ReadEditorToken()
     {
         string path = Path.Combine(Application.dataPath, "..", "backend", ".env.editor-token");
         try
@@ -786,6 +790,8 @@ public class ApiClient : MonoBehaviour
 
     private static string ReadApiError(UnityWebRequest request)
     {
+        if (request.responseCode == 401)
+            return "Player session rejected. Renew the session and restart the game.";
         string message = "HTTP " + request.responseCode + ": " + request.error;
         try
         {

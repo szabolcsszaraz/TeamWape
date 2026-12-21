@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/ApiAuthentication.php';
 require_once __DIR__ . '/../src/PlayerInitialization.php';
 require_once __DIR__ . '/../src/WaveProgression.php';
 
@@ -22,11 +23,11 @@ function request(
     ?array $payload = null,
     bool $authenticated = true
 ): array {
-    global $baseUrl;
+    global $baseUrl, $token;
 
     $headers = ['Accept: application/json'];
     if ($authenticated) {
-        $headers[] = 'Authorization: Bearer ' . getenv('DEMO_API_TOKEN');
+        $headers[] = 'Authorization: Bearer ' . $token;
     }
     if ($payload !== null) {
         $headers[] = 'Content-Type: application/json';
@@ -85,12 +86,34 @@ for ($attempt = 0; $attempt < 50; $attempt++) {
 expect(request('/api/health', 200, authenticated: false)['status'], 'ok', 'API health');
 expect(request('/api/health/db', 200, authenticated: false)['database'], 'connected', 'DB health');
 request('/api/player', 401, authenticated: false);
-request('/api/player', 404);
+$token = bin2hex(random_bytes(32));
+request('/api/player', 401);
 
 $db = Database::connect();
 passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStatus);
 expect($initStatus, 0, 'Fresh demo initialization succeeds');
 expect(PlayerInitialization::create($db), 2, 'Explicit demo ID preserves automatic IDs');
+$first = ApiAuthentication::issue($db, 1);
+$token = ApiAuthentication::issue($db, 2);
+expect((int) player()['id'], 2, 'Second player receives own snapshot');
+request('/api/player?player_id=1', 400);
+$db->exec('UPDATE player_progress SET resort_level = 3 WHERE player_id = 2');
+$action = ['building_key'=>'hotel_01', 'request_id'=>str_repeat('a', 32)];
+request('/api/buildings/upgrade', 400, $action + ['player_id'=>1]);
+request('/api/buildings/upgrade', 400, $action + ['coins'=>9999]);
+request('/api/buildings/upgrade', 200, $action);
+expect((int) player()['coins'], 1500, 'Only second player charged');
+$rotated = ApiAuthentication::issue($db, 2);
+request('/api/player', 401);
+$token = $rotated;
+expect((int) player()['id'], 2, 'Rotation preserves player');
+$db->exec('UPDATE player_sessions SET expires_at = UTC_TIMESTAMP() WHERE player_id = 2');
+request('/api/player', 401);
+request('/api/buildings/upgrade', 401, $action);
+$token = ApiAuthentication::issue($db, 2);
+ApiAuthentication::revoke($db, 2);
+request('/api/player', 401);
+$token = $first;
 $initial = player();
 expect((int) $initial['id'], 1, 'Demo player ID');
 expect((int) $initial['coins'], 2500, 'Initial coins');
@@ -203,7 +226,8 @@ expect(building($reset, 'hotel_01')['current_level'], 1, 'Reset restores hotel l
 expect(building($reset, 'pool_01')['repair_status'], 'not_started', 'Reset restores pool state');
 expect((int) $reset['last_completed_wave'], 0, 'Reset clears wave progress');
 expect((int) $db->query('SELECT COUNT(*) FROM player_wave_results')->fetchColumn(), 0, 'Reset clears saved waves');
-expect((int) $db->query('SELECT COUNT(*) FROM building_action_receipts')->fetchColumn(), 0, 'Reset clears action receipts');
+expect((int) $db->query('SELECT COUNT(*) FROM building_action_receipts WHERE player_id = 1')->fetchColumn(), 0, 'Reset clears action receipts');
+expect((int) $db->query('SELECT COUNT(*) FROM building_action_receipts WHERE player_id = 2')->fetchColumn(), 1, 'Reset preserves other player receipts');
 
 $wave = [
     'wave_number' => 1,

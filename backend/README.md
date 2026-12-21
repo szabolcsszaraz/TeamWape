@@ -8,12 +8,28 @@ Install Docker with Compose, OpenSSL, and the Unity Editor version listed in [Pr
 sh backend/scripts/setup-demo-env.sh
 cd backend
 docker compose up --build --wait
+sh scripts/editor-session.sh 1
 curl -fsS http://127.0.0.1:8080/api/health/db
 ```
 
-The setup script creates `.env` with local database credentials and a demo API token. It reuses any existing file. Compose binds the API to loopback and keeps MariaDB data in its named volume. The API container runs the migrations and creates demo player 1 if it is missing. Starting it again preserves that player's progress.
+The setup script creates `.env` with local database credentials. It reuses any existing file. Compose binds the API to loopback and keeps MariaDB data in its named volume. The API container runs the migrations and creates demo player 1 if it is missing. Starting it again preserves that player's progress.
 
-Open `Assets/Scenes/SampleScene.unity` and enter Play Mode. Run setup once even if you already have `backend/.env`, and again after rotating the token. Setup refreshes the ignored `backend/.env.editor-token` file with only the demo token. The Editor never reads the database configuration. A `DEMO_API_TOKEN` environment variable takes precedence. The Editor sends the token only to localhost, 127.0.0.1 or [::1] on port 8080 and refuses redirects. The shared demo identity is intended for local Editor use.
+Open `Assets/Scenes/SampleScene.unity` and enter Play Mode. When upgrading an existing checkout, rebuild the API and run the session script once. Old `DEMO_API_TOKEN` values are ignored.
+
+### Local player sessions
+
+The local operator provisions players through the backend CLI. There is no public registration or password login. Each player has one active seven-day session. Issuing a replacement invalidates the previous token. Normal container restarts preserve the session. Exit Play Mode before switching players or renewing a session.
+
+From `backend/`, run `sh scripts/editor-session.sh 1` to renew player 1. The script writes the token to the ignored `.env.editor-token` outside Assets. Keep this file private. The server stores only the token hash. To test another player, use the following commands.
+
+```sh
+id=$(docker compose exec -T api php scripts/player_session.php create)
+sh scripts/editor-session.sh "$id"
+```
+
+To revoke that session, run `docker compose exec -T api php scripts/player_session.php revoke "$id"`. To return to the original save, run `sh scripts/editor-session.sh 1`.
+
+For a local desktop build, launch the executable with `TEAMWAPE_PLAYER_TOKEN="$(cat .env.editor-token)" /path/to/executable` from `backend/`. This runtime variable also takes precedence in the Editor. Both clients restrict requests to localhost, 127.0.0.1 or [::1] on port 8080 and disable redirects. Never package a token with a build. Remote deployment requires separate account provisioning and HTTPS.
 
 Use `docker compose down` from `backend/` to stop the stack. For a fresh rehearsal using the existing database, run `docker compose exec api php scripts/reset_demo_player.php` outside Play Mode. The command replaces demo player 1's progression, inventory, currencies, active production, and building state with demo defaults.
 
@@ -29,12 +45,13 @@ export DB_HOST=127.0.0.1
 export DB_PORT=3306
 php database/migrate.php
 php scripts/init_demo_player.php
+(umask 077 && php scripts/player_session.php issue 1 > .env.editor-token)
 php -S 127.0.0.1:8080 -t public public/index.php
 ```
 
 ## Architecture and data
 
-Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entry point validates the method, demo authentication, and input. PHP services in [src/](src/) apply the rules and persist state through PDO. Unity uses `GET /api/player` to reconcile balances, progression, buildings, and production. Timer calculations use database UTC timestamps.
+Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entry point validates the method, the player session, and input. PHP services in [src/](src/) apply the rules and persist state through PDO. Unity uses `GET /api/player` to reconcile balances, progression, buildings, and production. Timer calculations use database UTC timestamps.
 
 | MariaDB table | Stored state |
 | --- | --- |
@@ -46,11 +63,12 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 | `player_inventory` | Quantity per ingredient and player |
 | `garden_productions` | Garden and Animal Production levels, current batch, yield, and deadline |
 | `building_action_receipts` | Successful mutation responses by player and request ID, including production and conversion |
+| `player_sessions` | One token hash and UTC expiry per player |
 | `schema_migrations` | Applied migration filenames and checksums |
 
 ## API
 
-Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Game requests require `Authorization: Bearer <DEMO_API_TOKEN>`. Send POST bodies as `application/json`.
+Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Game requests require `Authorization: Bearer <player-session-token>`. Send POST bodies as `application/json`. The session determines the player. Query parameters and extra JSON fields are rejected.
 
 | Method and path | Request fields | Success response |
 | --- | --- | --- |
@@ -73,7 +91,7 @@ Errors return `{"status":"error","message":"..."}`.
 | HTTP status | Meaning |
 | --- | --- |
 | 400 | Invalid JSON, fields, or action target |
-| 401 | Demo token missing or rejected |
+| 401 | Player session missing, expired or rejected |
 | 404 | Unknown route or missing player or building state |
 | 405 | Method is unavailable for that route |
 | 409 | Action conflicts with current state, a requirement, or the request ID |
@@ -92,11 +110,9 @@ Errors return `{"status":"error","message":"..."}`.
 
 | Symptom | Check |
 | --- | --- |
-| Unity reports a missing demo token | Run the setup script and check that `backend/.env.editor-token` exists. If Unity was launched with an old `DEMO_API_TOKEN`, remove that override and restart the Editor. |
-| Unity receives HTTP 401 | Check that the backend and Editor use the same local token. Compose reads `.env` from `backend/`. |
+| Unity reports a missing session or HTTP 401 | From `backend/`, run `sh scripts/editor-session.sh 1` for the demo player and restart Play Mode. Remove stale `TEAMWAPE_PLAYER_TOKEN` overrides before launching Unity. |
 | Unity cannot connect | Run the database health check above. Use `docker compose ps` and `docker compose logs api db` from `backend/` to check startup. Only one local API can listen on port 8080. |
 | Player data is unavailable | Check that the migrations ran and `scripts/init_demo_player.php` completed. Use `docker compose exec api php scripts/init_demo_player.php` to initialize a migrated database. |
 | A migration reports a checksum mismatch | Restore the applied SQL file from Git and put changes in a new numbered migration. |
-| An Editor demo works but a standalone build receives an authentication error | Use the Editor for the current prototype. Standalone player authentication belongs to SCRUM-493. |
 
 Run the backend integration suite with `sh backend/tests/run.sh` from the repository root. It uses a disposable MariaDB container, PHP CLI, and temporary credentials. Set `TEAMWAPE_TEST_DB_IMAGE=mariadb:11.4` if that is the supported image already available locally.

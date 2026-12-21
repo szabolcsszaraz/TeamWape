@@ -13,6 +13,7 @@ COPY database/ /app/database/
 COPY config/ /app/config/
 COPY scripts/reset_demo_player.php /app/scripts/reset_demo_player.php
 COPY scripts/init_demo_player.php /app/scripts/init_demo_player.php
+COPY scripts/player_session.php /app/scripts/player_session.php
 
 EXPOSE 8080
 
