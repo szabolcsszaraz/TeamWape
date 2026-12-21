@@ -13,7 +13,7 @@ curl -fsS http://127.0.0.1:8080/api/health/db
 
 The setup script creates `.env` with local database credentials and a demo API token. It reuses any existing file. Compose binds the API to loopback and keeps MariaDB data in its named volume. The API container runs the migrations and creates demo player 1 if it is missing. Starting it again preserves that player's progress.
 
-Open `Assets/Scenes/SampleScene.unity` and enter Play Mode. With the default loopback API URL, the Editor reads the token from `backend/.env`. A `DEMO_API_TOKEN` environment variable takes precedence. The shared demo identity is intended for local Editor use.
+Open `Assets/Scenes/SampleScene.unity` and enter Play Mode. Run setup once even if you already have `backend/.env`, and again after rotating the token. Setup refreshes the ignored `backend/.env.editor-token` file with only the demo token. The Editor never reads the database configuration. A `DEMO_API_TOKEN` environment variable takes precedence. The Editor sends the token only to localhost, 127.0.0.1 or [::1] on port 8080 and refuses redirects. The shared demo identity is intended for local Editor use.
 
 Use `docker compose down` from `backend/` to stop the stack. For a fresh rehearsal using the existing database, run `docker compose exec api php scripts/reset_demo_player.php` outside Play Mode. The command replaces demo player 1's progression, inventory, currencies, active production, and building state with demo defaults.
 
@@ -92,7 +92,7 @@ Errors return `{"status":"error","message":"..."}`.
 
 | Symptom | Check |
 | --- | --- |
-| Unity reports a missing demo token | Run the setup script and check that `backend/.env` exists. If Unity was launched with an old `DEMO_API_TOKEN`, remove that override and restart the Editor. |
+| Unity reports a missing demo token | Run the setup script and check that `backend/.env.editor-token` exists. If Unity was launched with an old `DEMO_API_TOKEN`, remove that override and restart the Editor. |
 | Unity receives HTTP 401 | Check that the backend and Editor use the same local token. Compose reads `.env` from `backend/`. |
 | Unity cannot connect | Run the database health check above. Use `docker compose ps` and `docker compose logs api db` from `backend/` to check startup. Only one local API can listen on port 8080. |
 | Player data is unavailable | Check that the migrations ran and `scripts/init_demo_player.php` completed. Use `docker compose exec api php scripts/init_demo_player.php` to initialize a migrated database. |

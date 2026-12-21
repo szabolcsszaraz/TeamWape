@@ -259,12 +259,20 @@ public class ApiClient : MonoBehaviour
     private bool SetAuthorization(UnityWebRequest request, out string error)
     {
 #if UNITY_EDITOR
-        string demoToken = Environment.GetEnvironmentVariable("DEMO_API_TOKEN");
-        if (string.IsNullOrWhiteSpace(demoToken) &&
-            Uri.TryCreate(request.url, UriKind.Absolute, out Uri address) && address.IsLoopback)
+        if (!Uri.TryCreate(request.url, UriKind.Absolute, out Uri address) ||
+            (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps) ||
+            (address.Host != "localhost" && address.Host != "127.0.0.1" && address.Host != "[::1]") ||
+            address.Port != 8080 || address.UserInfo.Length != 0)
         {
-            demoToken = ReadLocalDemoToken();
+            error = "Demo authentication requires the local API on port 8080.";
+            return false;
         }
+
+        // A redirect must never forward the local demo credential to a different host.
+        request.redirectLimit = 0;
+        string demoToken = Environment.GetEnvironmentVariable("DEMO_API_TOKEN");
+        if (string.IsNullOrWhiteSpace(demoToken))
+            demoToken = ReadLocalDemoToken();
 
         if (string.IsNullOrWhiteSpace(demoToken))
         {
@@ -283,23 +291,10 @@ public class ApiClient : MonoBehaviour
 #if UNITY_EDITOR
     private static string ReadLocalDemoToken()
     {
-        string path = Path.Combine(Application.dataPath, "..", "backend", ".env");
+        string path = Path.Combine(Application.dataPath, "..", "backend", ".env.editor-token");
         try
         {
-            foreach (string line in File.ReadLines(path))
-            {
-                string[] entry = line.Split('=', 2);
-                if (entry.Length == 2 && entry[0].Trim() == "DEMO_API_TOKEN")
-                {
-                    string token = entry[1].Trim();
-                    if (token.Length >= 2 && (token[0] == '"' || token[0] == '\'') &&
-                        token[0] == token[token.Length - 1])
-                    {
-                        token = token.Substring(1, token.Length - 2);
-                    }
-                    return token;
-                }
-            }
+            return File.ReadAllText(path).Trim();
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
