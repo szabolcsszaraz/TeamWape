@@ -43,6 +43,8 @@ $allowed = [
     '/api/health' => 'GET',
     '/api/health/db' => 'GET',
     '/api/player' => 'GET',
+    '/api/player/resume' => 'POST',
+    '/api/player/activity' => 'POST',
     '/api/waves/complete' => 'POST',
     '/api/buildings/upgrade' => 'POST',
     '/api/buildings/skip-upgrade' => 'POST',
@@ -102,6 +104,24 @@ try {
     $body = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
 } catch (JsonException $e) {
     $reply(400, ['status'=>'error','message'=>'Invalid JSON body']);
+}
+if ($path === '/api/player/activity' || $path === '/api/player/resume') {
+    $activity = $path === '/api/player/activity';
+    $seconds = $body['away_seconds'] ?? null;
+    if ($activity ? $body !== [] : (!is_int($seconds) || $seconds < 0 || $seconds > 2147483647 || count($body) !== 1)) {
+        $reply(400, ['status'=>'error','message'=>'Invalid player activity']);
+    }
+    try {
+        if ($activity) {
+            PlayerRepository::touch($db, $playerId);
+            $reply(200, ['status'=>'ok']);
+        }
+        $player = PlayerRepository::findById($db, $playerId, $seconds);
+        if (!$player) $reply(404, ['status'=>'error','message'=>'Player not found']);
+        $reply(200, ['status'=>'ok', 'player'=>$player]);
+    } catch (RuntimeException $e) {
+        $reply(503, ['status'=>'error','message'=>'Player sync unavailable']);
+    }
 }
 $isWaveCompletion = $path === '/api/waves/complete';
 $isConversion = $path === '/api/inventory/convert';
