@@ -61,16 +61,24 @@ if ($method !== $allowed[$path]) {
     $reply(405, ['status'=>'error','message'=>'Method not allowed']);
 }
 
-// Development-only shared token + fixed player ID. Never expose in a release build.
-$authorizationHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
-if (!ApiAuthentication::isAuthorized($authorizationHeader)) {
+try {
+    $db = Database::connect();
+    $playerId = ApiAuthentication::playerId($db, $_SERVER['HTTP_AUTHORIZATION'] ?? null);
+} catch (RuntimeException $e) {
+    $reply(503, ['status'=>'error','message'=>'Authentication unavailable']);
+}
+if ($playerId === null) {
     header('WWW-Authenticate: Bearer');
     $reply(401, ['status'=>'error','message'=>'Unauthorized']);
 }
 
+if (($_SERVER['QUERY_STRING'] ?? '') !== '') {
+    $reply(400, ['status'=>'error','message'=>'Unexpected query parameters']);
+}
+
 if ($path === '/api/player') {
     try {
-        $player = PlayerRepository::findById(Database::connect(), 1);
+        $player = PlayerRepository::findById($db, $playerId);
         if (!$player) $reply(404, ['status'=>'error','message'=>'Player not found']);
         $reply(200, ['status'=>'ok','player'=>$player]);
     } catch (PDOException | RuntimeException $e) {
@@ -98,12 +106,20 @@ try {
 $isWaveCompletion = $path === '/api/waves/complete';
 $isConversion = $path === '/api/inventory/convert';
 $requiresReceipt = $isConversion || str_starts_with($path, '/api/production/');
+$fields = match (true) {
+    $isWaveCompletion => ['wave_number', 'day_number', 'total_requests', 'successful_requests', 'performance'],
+    $isConversion => ['ingredient_type', 'request_id'],
+    default => ['building_key', 'request_id'],
+};
+if (!is_array($body) || array_diff(array_keys($body), $fields)) {
+    $reply(400, ['status'=>'error','message'=>'Unexpected request fields']);
+}
 $ingredient = $body['ingredient_type'] ?? null;
 if ($isConversion && (!is_int($ingredient) || $ingredient < 0 || $ingredient > 4)) {
     $reply(400, ['status'=>'error','message'=>'Invalid ingredient_type']);
 }
 if (!$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
-    !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/', $body['building_key']))) {
+    !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/D', $body['building_key']))) {
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
 
@@ -114,24 +130,23 @@ if (!$isWaveCompletion && ($requiresReceipt || array_key_exists('request_id', $b
 }
 
 try {
-    $db = Database::connect();
     if ($isWaveCompletion) {
-        $reply(200, WaveProgression::complete($db, 1, is_array($body) ? $body : []));
+        $reply(200, WaveProgression::complete($db, $playerId, is_array($body) ? $body : []));
     }
 
     $key = $isConversion ? 'ingredient_' . $ingredient : $body['building_key'];
     $operation = static fn() => match ($path) {
-        '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, 1, $key),
-        '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, 1, $key),
-        '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, 1, $key),
-        '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, 1, $key),
-        '/api/production/collect' => GardenProgression::collect($db, 1, $key),
-        '/api/production/upgrade' => GardenProgression::upgrade($db, 1, $key),
-        '/api/inventory/convert' => InventoryProgression::convert($db, 1, $ingredient),
+        '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, $playerId, $key),
+        '/api/buildings/skip-upgrade' => BuildingProgression::skipUpgradeWithGems($db, $playerId, $key),
+        '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, $playerId, $key),
+        '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, $playerId, $key),
+        '/api/production/collect' => GardenProgression::collect($db, $playerId, $key),
+        '/api/production/upgrade' => GardenProgression::upgrade($db, $playerId, $key),
+        '/api/inventory/convert' => InventoryProgression::convert($db, $playerId, $ingredient),
     };
     $result = $requestId === null
         ? $operation()
-        : BuildingActionReceipt::execute($db, 1, $requestId, $path, $key, $operation);
+        : BuildingActionReceipt::execute($db, $playerId, $requestId, $path, $key, $operation);
     $reply(200, $result);
 } catch (InvalidArgumentException $e) {
     $reply(400, ['status'=>'error','message'=>$isWaveCompletion ? 'Invalid wave result' : 'Unknown building']);
