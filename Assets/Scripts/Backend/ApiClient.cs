@@ -63,8 +63,18 @@ public class PlayerBuildingData
 }
 
 [Serializable]
+public class OfflineSummary
+{
+    public int seconds;
+    public int repairs;
+    public int upgrades;
+    public PlayerInventoryData[] ingredients;
+}
+
+[Serializable]
 public class PlayerData
 {
+    public OfflineSummary offline;
     public int id;
     public int coins;
     public int gems;
@@ -192,6 +202,11 @@ public class ApiClient : MonoBehaviour
     [Header("Backend Configuration")]
     [SerializeField] private string baseUrl = "http://localhost:8080";
 
+    private bool resumePending = true;
+    private bool away;
+    private float nextActivity;
+    private string exitKey;
+
     private bool playerRequestInProgress;
     private bool actionRequestInProgress;
     private bool refreshRequested;
@@ -225,7 +240,7 @@ public class ApiClient : MonoBehaviour
 
     public void RefreshPlayer()
     {
-        if (playerRequestInProgress || actionRequestInProgress || HasPendingWave)
+        if (away || playerRequestInProgress || actionRequestInProgress || HasPendingWave)
         {
             refreshRequested = true;
             return;
@@ -236,6 +251,12 @@ public class ApiClient : MonoBehaviour
 
     private void Update()
     {
+        if (away) return;
+        if (IsPlayerLoaded && !resumePending && Time.unscaledTime >= nextActivity)
+        {
+            nextActivity = Time.unscaledTime + 30f;
+            StartCoroutine(RecordActivity());
+        }
         if (Time.unscaledTime < nextRecoveryTime || playerRequestInProgress || actionRequestInProgress)
             return;
 
@@ -245,15 +266,51 @@ public class ApiClient : MonoBehaviour
             RefreshPlayer();
     }
 
+    private IEnumerator RecordActivity()
+    {
+        using var request = UnityWebRequest.Post(baseUrl.TrimEnd('/') + "/api/player/activity", "{}", "application/json");
+        request.timeout = 5;
+        if (SetAuthorization(request, out _))
+            yield return request.SendWebRequest();
+    }
+
+    private void SaveExit()
+    {
+        if (!IsPlayerLoaded || away || resumePending) return;
+        PlayerPrefs.SetString(exitKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+        PlayerPrefs.Save();
+    }
+
+    private void OnApplicationQuit() => SaveExit();
+    private void OnApplicationPause(bool paused) => OnApplicationFocus(!paused);
+
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (!hasFocus || !IsPlayerLoaded)
+        if (!IsPlayerLoaded || hasFocus != away) return;
+        if (!hasFocus)
+        {
+            SaveExit();
+            away = true;
             return;
-
+        }
+        away = false;
+        resumePending = true;
         if (HasPendingWave && retryWave)
             RetryWaveSave();
         else
             RefreshPlayer();
+    }
+
+    private UnityWebRequest PlayerRequest(bool resuming)
+    {
+        string url = baseUrl.TrimEnd('/') + "/api/player";
+        if (!resuming || !LoadSession()) return UnityWebRequest.Get(url);
+
+        // A missing exit timestamp (e.g. crash) falls back to the server heartbeat.
+        long seconds = int.MaxValue;
+        if (long.TryParse(PlayerPrefs.GetString(exitKey), out long exit))
+            seconds = Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - exit, 0L, int.MaxValue);
+        return UnityWebRequest.Post(url + "/resume", "{\"away_seconds\":" + seconds + "}", "application/json");
     }
 
     // Keep retries tied to the same player until the next game launch.
@@ -272,23 +329,32 @@ public class ApiClient : MonoBehaviour
 
         // A redirect must never forward the session token to a different host.
         request.redirectLimit = 0;
-        if (sessionToken == null)
+        if (!LoadSession())
         {
-            string token = Environment.GetEnvironmentVariable("TEAMWAPE_PLAYER_TOKEN");
-#if UNITY_EDITOR
-            if (string.IsNullOrWhiteSpace(token))
-                token = ReadEditorToken();
-#endif
-            if (token == null || !System.Text.RegularExpressions.Regex.IsMatch(token, @"\A[a-f0-9]{64}\z"))
-            {
-                error = "Missing or invalid player session. See backend/README.md.";
-                return false;
-            }
-            sessionToken = token;
+            error = "Missing or invalid player session. See backend/README.md.";
+            return false;
         }
-
         request.SetRequestHeader("Authorization", "Bearer " + sessionToken);
         error = null;
+        return true;
+    }
+
+    private bool LoadSession()
+    {
+        if (sessionToken != null) return true;
+        string token = Environment.GetEnvironmentVariable("TEAMWAPE_PLAYER_TOKEN");
+#if UNITY_EDITOR
+        if (string.IsNullOrWhiteSpace(token))
+            token = ReadEditorToken();
+#endif
+        if (token == null || !System.Text.RegularExpressions.Regex.IsMatch(token, @"\A[a-f0-9]{64}\z"))
+            return false;
+
+        // Separate local exit times without persisting the bearer credential.
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        byte[] key = sha.ComputeHash(Encoding.UTF8.GetBytes("TeamWape.Exit." + token));
+        exitKey = "TeamWape.LastExitUtc." + BitConverter.ToString(key, 0, 12);
+        sessionToken = token;
         return true;
     }
 
@@ -317,7 +383,8 @@ public class ApiClient : MonoBehaviour
 
         string error = null;
         bool retryable = false;
-        using (UnityWebRequest request = UnityWebRequest.Get(baseUrl.TrimEnd('/') + "/api/player"))
+        bool resuming = resumePending;
+        using (UnityWebRequest request = PlayerRequest(resuming))
         {
             request.timeout = 10;
             if (SetAuthorization(request, out error))
@@ -329,7 +396,17 @@ public class ApiClient : MonoBehaviour
                     {
                         PlayerResponse result = JsonUtility.FromJson<PlayerResponse>(request.downloadHandler.text);
                         if (result != null && result.status == "ok" && IsValidSnapshot(result.player))
+                        {
                             ApplyPlayer(result.player);
+                            if (resuming)
+                            {
+                                resumePending = false;
+                                PlayerPrefs.DeleteKey(exitKey);
+                                PlayerPrefs.Save();
+                                OfflineSummaryUI.Show(result.player.offline);
+                            }
+                            nextActivity = Time.unscaledTime + 30f;
+                        }
                         else
                         {
                             error = "Invalid player response";
