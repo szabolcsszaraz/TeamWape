@@ -33,6 +33,7 @@ try {
     $stmt = $db->prepare(
         "UPDATE player_progress
          SET resort_level = 1,
+             last_active_at = NULL,
              current_xp = 0,
              total_xp = 0,
              resort_rating = 50,

@@ -11,20 +11,35 @@ require_once __DIR__ . '/InventoryProgression.php';
 
 final class PlayerRepository
 {
-    public static function findById(PDO $db, int $playerId): ?array
+    public static function touch(PDO $db, int $playerId): void
     {
-        return PlayerTransaction::run($db, static fn() => self::readSnapshot($db, $playerId));
+        $db->prepare('UPDATE player_progress SET last_active_at = UTC_TIMESTAMP(6) WHERE player_id = ?')
+            ->execute([$playerId]);
     }
 
-    private static function readSnapshot(PDO $db, int $playerId): ?array
+    public static function findById(PDO $db, int $playerId, ?int $awaySeconds = null): ?array
+    {
+        return PlayerTransaction::run($db, static fn() => self::readSnapshot($db, $playerId, $awaySeconds));
+    }
+
+    private static function readSnapshot(PDO $db, int $playerId, ?int $awaySeconds): ?array
     {
         $stmt = $db->prepare('SELECT id FROM players WHERE id=:id FOR UPDATE');
         $stmt->execute(['id'=>$playerId]);
         if (!$stmt->fetch()) return null;
 
+        $elapsed = 0;
+        if ($awaySeconds !== null) {
+            $last = $db->prepare('SELECT TIMESTAMPDIFF(MICROSECOND, last_active_at, UTC_TIMESTAMP(6))
+                                  FROM player_progress WHERE player_id = ? FOR UPDATE');
+            $last->execute([$playerId]);
+            $elapsed = max(0, min((int) $last->fetchColumn(), $awaySeconds * 1000000));
+        }
+        self::touch($db, $playerId);
+
         // Both completion methods lock player -> progress -> buildings.
-        BuildingRepairProgression::completeFinishedRepairs($db, $playerId);
-        BuildingProgression::completeFinishedUpgrades($db, $playerId);
+        $repairs = BuildingRepairProgression::completeFinishedRepairs($db, $playerId);
+        $upgrades = BuildingProgression::completeFinishedUpgrades($db, $playerId);
 
         $stmt = $db->prepare(
             'SELECT p.id, p.coins, p.gems, p.resources,
@@ -38,6 +53,15 @@ final class PlayerRepository
         $player = $stmt->fetch();
         if (!$player) return null;
         $player['resort_rating'] = (float) $player['resort_rating'];
+
+        if ($elapsed >= 10000000) {
+            $player['offline'] = [
+                'seconds' => intdiv($elapsed, 1000000),
+                'repairs' => $repairs,
+                'upgrades' => $upgrades,
+                'ingredients' => GardenProgression::advanceOffline($db, $playerId, $elapsed),
+            ];
+        }
 
         $stmt = $db->prepare('SELECT ingredient_type, amount FROM player_inventory WHERE player_id=:id ORDER BY ingredient_type');
         $stmt->execute(['id'=>$playerId]);

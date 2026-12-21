@@ -93,6 +93,59 @@ final class GardenProgression
         return ['status' => 'ok'];
     }
 
+    // The caller holds the player lock. Advance from the saved deadline, not
+    // from login time, so partial cycles and the normal recipe order survive.
+    public static function advanceOffline(PDO $db, int $playerId, int $elapsedUs): array
+    {
+        $config = require __DIR__ . '/../config/offline.php';
+        $window = min($elapsedUs, $config['max_seconds'] * 1000000);
+        $limits = $config['ingredient_limits'];
+        $stmt = $db->prepare(
+            "SELECT garden_key, current_level, ingredient_type, production_amount,
+                    TIMESTAMPDIFF(MICROSECOND, production_ends_at, UTC_TIMESTAMP(6)) AS overdue
+             FROM garden_productions WHERE player_id = ? AND production_status IN ('ready', 'producing')
+             AND production_ends_at <= UTC_TIMESTAMP(6) FOR UPDATE"
+        );
+        $stmt->execute([$playerId]);
+        $gains = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $key = $row['garden_key'];
+            if (!isset(self::RECIPES[$key])) continue;
+            $level = (int) $row['current_level'];
+            $recipes = self::recipes($key, $level);
+            $index = array_search((int) $row['ingredient_type'], array_column($recipes, 0), true);
+            if ($index === false || $row['production_amount'] <= 0) continue;
+
+            // A batch already ready at logout is counted once, never backdated.
+            $remaining = $window - max(0, $elapsedUs - (int) $row['overdue']);
+            if ($remaining < 0) continue;
+            $amount = (int) $row['production_amount'];
+            do {
+                $type = $recipes[$index][0];
+                $credit = min($amount, $limits[$type] - ($gains[$type] ?? 0));
+                if ($credit > 0) $gains[$type] = ($gains[$type] ?? 0) + $credit;
+                $index = ($index + 1) % count($recipes);
+                [, $seconds, $amount] = $recipes[$index];
+                $remaining -= (int) ceil($seconds * 1000000 / self::SPEEDS[$level]);
+            } while ($remaining >= 0);
+            self::startBatch($db, $playerId, $key, $level, $recipes[$index], -$remaining);
+        }
+
+        $awards = [];
+        $stock = $db->prepare('SELECT amount FROM player_inventory WHERE player_id = ? AND ingredient_type = ? FOR UPDATE');
+        $add = $db->prepare('UPDATE player_inventory SET amount = amount + ? WHERE player_id = ? AND ingredient_type = ?');
+        foreach ($gains as $type => $amount) {
+            $stock->execute([$playerId, $type]);
+            $current = $stock->fetchColumn();
+            if ($current === false) throw new RuntimeException('Missing inventory slot');
+            $credit = min($amount, 2147483647 - (int) $current);
+            if ($credit <= 0) continue;
+            $add->execute([$credit, $playerId, $type]);
+            $awards[] = ['ingredient_type' => $type, 'amount' => $credit];
+        }
+        return $awards;
+    }
+
     private static function loadOrStart(PDO $db, int $playerId, string $key): array
     {
         if (!isset(self::RECIPES[$key])) {
@@ -126,7 +179,7 @@ final class GardenProgression
         return array_values(array_filter(self::RECIPES[$key], static fn(array $recipe) => $recipe[3] <= $level));
     }
 
-    private static function startBatch(PDO $db, int $playerId, string $key, int $level, array $recipe): void
+    private static function startBatch(PDO $db, int $playerId, string $key, int $level, array $recipe, ?int $remainingUs = null): void
     {
         [$ingredient, $seconds, $amount] = $recipe;
         $stmt = $db->prepare(
@@ -143,7 +196,7 @@ final class GardenProgression
         $stmt->bindValue(':level', $level, PDO::PARAM_INT);
         $stmt->bindValue(':ingredient', $ingredient, PDO::PARAM_INT);
         $stmt->bindValue(':amount', $amount, PDO::PARAM_INT);
-        $stmt->bindValue(':duration', (int) ceil($seconds * 1000000 / self::SPEEDS[$level]), PDO::PARAM_INT);
+        $stmt->bindValue(':duration', $remainingUs ?? (int) ceil($seconds * 1000000 / self::SPEEDS[$level]), PDO::PARAM_INT);
         $stmt->execute();
     }
 
