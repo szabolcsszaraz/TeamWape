@@ -75,6 +75,7 @@ final class PlayerRepository
             $elapsed = max(0, min((int) $last->fetchColumn(), $awaySeconds * 1000000));
             $before = self::balances($db, $playerId);
             $before['inventory'] = self::inventory($db, $playerId);
+            $before += OfflineProtection::conditions($db, $playerId);
         }
         self::touch($db, $playerId);
 
@@ -126,7 +127,11 @@ final class PlayerRepository
         $player += self::balances($db, $playerId);
         if ($summary !== null) $player['offline'] = $summary;
         $player['inventory'] = self::inventory($db, $playerId);
+        $player += ResortState::snapshot($db, $playerId);
         if ($awaySeconds !== null) OfflineProtection::verify($before, $player, $config, $repairs, $upgrades);
-        return $player + ResortState::snapshot($db, $playerId);
+        // Expose remaining duration, not the internal clock used for comparisons.
+        foreach ($player['service_boosts'] as &$boost) unset($boost['ends_at']);
+        unset($boost);
+        return $player;
     }
 }

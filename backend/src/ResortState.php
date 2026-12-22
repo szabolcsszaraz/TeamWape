@@ -19,7 +19,7 @@ final class ResortState
         $workers->execute([$id]);
         $areas = $db->prepare('SELECT area_key FROM player_areas WHERE player_id = ? ORDER BY area_key');
         $areas->execute([$id]);
-        $boosts = $db->prepare('SELECT building_key, used_day,
+        $boosts = $db->prepare('SELECT building_key, used_day, ends_at,
             GREATEST(0, TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), ends_at)) / 1000000 AS remaining_seconds
             FROM player_service_boosts WHERE player_id = ? ORDER BY building_key');
         $boosts->execute([$id]);
