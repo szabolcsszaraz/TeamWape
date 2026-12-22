@@ -108,6 +108,7 @@ public class PlayerData
     public int current_day;
     public int last_completed_wave;
     public float resort_rating;
+    public float guest_satisfaction;
     public PlayerInventoryData[] inventory;
     public PlayerBuildingData[] buildings;
     public ProductionData[] productions;
@@ -204,6 +205,7 @@ public class WaveCompletionRequest
     public int total_requests;
     public int successful_requests;
     public float performance;
+    public float guest_satisfaction;
 }
 
 [Serializable]
@@ -231,6 +233,8 @@ public class ApiClient : MonoBehaviour
     private OfflineSummary pendingSummary;
     private bool resumePending = true;
     private bool away;
+    private float previousTimeScale;
+    private string scoreCheckpoint;
     private bool started;
     private bool paused;
     private bool unfocused;
@@ -304,6 +308,7 @@ public class ApiClient : MonoBehaviour
 
     private void SaveExit()
     {
+        GuestSatisfactionManager.Instance?.SaveInterruptedScore();
         // Requests are already journaled. Never depend on an HTTP round trip during quit.
         if (IsPlayerLoaded && !away && !resumePending)
             PlayerPrefs.SetString(exitKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
@@ -331,9 +336,13 @@ public class ApiClient : MonoBehaviour
         if (leaving)
         {
             SaveExit();
+            // Guest tickets use Time.time. Offline production uses server deadlines.
+            previousTimeScale = Time.timeScale;
+            Time.timeScale = 0f;
             away = true;
             return;
         }
+        Time.timeScale = previousTimeScale;
         away = false;
         resumePending = true;
         if (!started) return;
@@ -527,6 +536,7 @@ public class ApiClient : MonoBehaviour
             player.coins >= 0 && player.gems >= 0 && player.resources >= 0 &&
             player.current_xp >= 0 && player.total_xp >= player.current_xp &&
             player.last_completed_wave >= 0 && player.resort_rating >= 0f && player.resort_rating <= 100f &&
+            player.guest_satisfaction >= 0f && player.guest_satisfaction <= 100f &&
             player.inventory != null && player.buildings != null &&
             player.workers != null && player.workers.Length > 0 &&
             player.unlocked_areas != null && player.service_boosts != null &&
@@ -574,6 +584,13 @@ public class ApiClient : MonoBehaviour
                 if (player.current_day > day.CurrentDay)
                     day.LoadFromServer(player.current_day);
             }
+        }
+        string checkpoint = $"{player.save_id}.{player.current_day}.{player.last_completed_wave}";
+        if (scoreCheckpoint != checkpoint && WaveManager.Instance?.IsWaveActive != true)
+        {
+            GuestSatisfactionManager.Instance?.RestoreScore(player.save_id, player.current_day,
+                player.last_completed_wave, player.guest_satisfaction);
+            scoreCheckpoint = checkpoint;
         }
         LoadStaffing(player);
         Debug.Log("[API] Player data loaded successfully.");
@@ -631,7 +648,8 @@ public class ApiClient : MonoBehaviour
         pendingWave = new WaveCompletionRequest
         {
             wave_number = result.waveNumber,
-            day_number = result.dayNumber
+            day_number = result.dayNumber,
+            guest_satisfaction = Mathf.Clamp(GuestSatisfactionManager.Instance?.Satisfaction ?? 0f, 0f, 100f)
         };
         float weightedPerformance = 0f;
         foreach (var service in result.serviceResults)
@@ -723,6 +741,7 @@ public class ApiClient : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (away) Time.timeScale = previousTimeScale;
         if (performanceTracker != null)
             performanceTracker.OnWaveResultStored -= QueueWave;
     }

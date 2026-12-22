@@ -14,6 +14,13 @@ final class WaveProgression
         $successful = $result['successful_requests'] ?? null;
         $performance = $result['performance'] ?? null;
 
+        // Previously journaled results do not contain this display-only value.
+        $satisfaction = $result['guest_satisfaction'] ?? null;
+        if (array_key_exists('guest_satisfaction', $result) &&
+            ((!is_float($satisfaction) && !is_int($satisfaction)) ||
+             !is_finite($satisfaction) || $satisfaction < 0 || $satisfaction > 100)) {
+            throw new InvalidArgumentException('Invalid guest satisfaction');
+        }
         if (!is_int($wave) || $wave < 1 || $wave > 2147483647 ||
             !is_int($day) || $day < 1 || $day >= 2147483647 ||
             !is_int($requests) || $requests < 0 || $requests > 10000 ||
@@ -68,12 +75,13 @@ final class WaveProgression
                 $stmt = $db->prepare(
                     'UPDATE player_progress
                      SET resort_level = :level, current_xp = :current_xp, total_xp = :total_xp,
+                         guest_satisfaction = COALESCE(:satisfaction, guest_satisfaction),
                          resort_rating = :rating, last_rewarded_wave = :wave, current_day = :next_day
                      WHERE player_id = :id'
                 );
                 $stmt->execute([
                     'level' => $level, 'current_xp' => $currentXP, 'total_xp' => $totalXP,
-                    'rating' => $rating, 'wave' => $wave, 'next_day' => $day + 1, 'id' => $playerId,
+                    'satisfaction' => $satisfaction, 'rating' => $rating, 'wave' => $wave, 'next_day' => $day + 1, 'id' => $playerId,
                 ]);
                 $stmt = $db->prepare(
                     'UPDATE player_wave_results

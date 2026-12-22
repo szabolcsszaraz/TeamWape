@@ -55,7 +55,7 @@ final class PlayerRepository
         $stmt = $db->prepare(
             'SELECT p.id, p.coins, p.gems, p.resources,
                     pr.save_id, pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day,
-                    pr.last_completed_wave, pr.resort_rating
+                    pr.last_completed_wave, pr.resort_rating, pr.guest_satisfaction
              FROM players p
              LEFT JOIN player_progress pr ON pr.player_id = p.id
              WHERE p.id = :id'
@@ -64,6 +64,8 @@ final class PlayerRepository
         $player = $stmt->fetch();
         if (!$player) return null;
         $player['resort_rating'] = (float) $player['resort_rating'];
+
+        $player['guest_satisfaction'] = (float) $player['guest_satisfaction'];
 
         $config = require __DIR__ . '/../config/offline.php';
         if ($elapsed > 0 && $elapsed >= $config['min_seconds'] * 1000000) {

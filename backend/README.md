@@ -115,7 +115,7 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | `POST /api/player/next-day` | Current `day_number`, `request_id` | Advance one day when no wave already advanced it |
 | `POST /api/player/activity` | Empty JSON object | `status` |
 | `POST /api/player/resume` | `away_seconds` as a nonnegative 32-bit integer | Player snapshot with optional `offline` summary |
-| `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
+| `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` and optional `guest_satisfaction` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
 | `POST /api/buildings/repair` | `building_key`, `request_id` | `status`, `building_key`, `coins_remaining`, `duration_seconds` |
 | `POST /api/buildings/upgrade` | `building_key`, `request_id` | Repair-start fields plus `current_level` and `target_level` |
 | `POST /api/buildings/skip-repair` | `building_key`, `request_id` | `status`, `building_key`, Gems spent and remaining, awarded XP, and current progression |
