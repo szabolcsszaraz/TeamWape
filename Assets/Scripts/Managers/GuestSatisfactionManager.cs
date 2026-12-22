@@ -97,6 +97,7 @@ public class GuestSatisfactionManager : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
         CheckWaveComplete();
     }
 

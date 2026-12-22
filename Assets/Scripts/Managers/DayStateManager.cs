@@ -18,7 +18,7 @@ public class DayStateManager : MonoBehaviour
     public bool IsActivePhase => CurrentPhase == DayPhase.Active;
     public bool IsPassivePhase => CurrentPhase == DayPhase.Passive;
     private ApiClient apiClient;
-    public bool CanPlay => apiClient == null || apiClient.IsPlayerLoaded;
+    public bool CanPlay => apiClient == null || apiClient.CanSimulate;
 
     public event Action<DayPhase> OnPhaseChanged;
     public event Action<int> OnDayChanged;

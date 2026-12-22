@@ -494,6 +494,7 @@ public class ServiceBuilding : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
         UpdateEnergyBoost();
 
         if (needsManager == null)
