@@ -229,6 +229,9 @@ public class ApiClient : MonoBehaviour
     private int savedDay;
     private bool resumePending = true;
     private bool away;
+    private bool started;
+    private bool paused;
+    private bool unfocused;
     private float nextActivity;
     private string exitKey;
 
@@ -256,6 +259,7 @@ public class ApiClient : MonoBehaviour
 
     private void Start()
     {
+        started = true;
         performanceTracker = FindFirstObjectByType<ServicePerformanceTracker>();
         if (performanceTracker != null)
             performanceTracker.OnWaveResultStored += QueueWave;
@@ -301,18 +305,31 @@ public class ApiClient : MonoBehaviour
 
     private void SaveExit()
     {
-        if (!IsPlayerLoaded || away || resumePending) return;
-        PlayerPrefs.SetString(exitKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+        // Requests are already journaled. Never depend on an HTTP round trip during quit.
+        if (IsPlayerLoaded && !away && !resumePending)
+            PlayerPrefs.SetString(exitKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
         PlayerPrefs.Save();
     }
 
     private void OnApplicationQuit() => SaveExit();
-    private void OnApplicationPause(bool paused) => OnApplicationFocus(!paused);
+
+    private void OnApplicationPause(bool value)
+    {
+        paused = value;
+        UpdatePresence();
+    }
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (!IsPlayerLoaded || hasFocus != away) return;
-        if (!hasFocus)
+        unfocused = !hasFocus;
+        UpdatePresence();
+    }
+
+    private void UpdatePresence()
+    {
+        bool leaving = paused || unfocused;
+        if (leaving == away) return;
+        if (leaving)
         {
             SaveExit();
             away = true;
@@ -320,6 +337,7 @@ public class ApiClient : MonoBehaviour
         }
         away = false;
         resumePending = true;
+        if (!started) return;
         if (HasPendingWave && retryWave)
             RetryWaveSave();
         else
@@ -423,7 +441,7 @@ public class ApiClient : MonoBehaviour
                         if (result != null && result.status == "ok" && IsValidSnapshot(result.player))
                         {
                             ApplyPlayer(result.player);
-                            if (resuming)
+                            if (resuming && !away)
                             {
                                 resumePending = false;
                                 PlayerPrefs.DeleteKey(exitKey);
