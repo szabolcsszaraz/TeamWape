@@ -11,6 +11,7 @@ require_once __DIR__ . '/../src/BuildingProgression.php';
 require_once __DIR__ . '/../src/BuildingRepairProgression.php';
 require_once __DIR__ . '/../src/WaveProgression.php';
 require_once __DIR__ . '/../src/BuildingActionReceipt.php';
+require_once __DIR__ . '/../src/ResortActions.php';
 require_once __DIR__ . '/../src/GardenProgression.php';
 require_once __DIR__ . '/../src/InventoryProgression.php';
 
@@ -39,7 +40,7 @@ if ($method === 'GET' && $path === '/api/health/db') {
     }
 }
 
-$allowed = [
+$allowed = array_fill_keys(array_keys(ResortActions::FIELDS), 'POST') + [
     '/api/health' => 'GET',
     '/api/health/db' => 'GET',
     '/api/player' => 'GET',
@@ -125,8 +126,10 @@ if ($path === '/api/player/activity' || $path === '/api/player/resume') {
 }
 $isWaveCompletion = $path === '/api/waves/complete';
 $isConversion = $path === '/api/inventory/convert';
-$requiresReceipt = $isConversion || str_starts_with($path, '/api/production/');
+$resortFields = ResortActions::FIELDS[$path] ?? null;
+$requiresReceipt = $resortFields !== null || $isConversion || str_starts_with($path, '/api/production/');
 $fields = match (true) {
+    $resortFields !== null => [...$resortFields, 'request_id'],
     $isWaveCompletion => ['wave_number', 'day_number', 'total_requests', 'successful_requests', 'performance'],
     $isConversion => ['ingredient_type', 'request_id'],
     default => ['building_key', 'request_id'],
@@ -138,7 +141,7 @@ $ingredient = $body['ingredient_type'] ?? null;
 if ($isConversion && (!is_int($ingredient) || $ingredient < 0 || $ingredient > 4)) {
     $reply(400, ['status'=>'error','message'=>'Invalid ingredient_type']);
 }
-if (!$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
+if ($resortFields === null && !$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
     !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/D', $body['building_key']))) {
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
@@ -154,6 +157,9 @@ try {
         $reply(200, WaveProgression::complete($db, $playerId, is_array($body) ? $body : []));
     }
 
+    if ($resortFields !== null) {
+        $reply(200, ResortActions::save($db, $playerId, $path, $body));
+    }
     $key = $isConversion ? 'ingredient_' . $ingredient : $body['building_key'];
     $operation = static fn() => match ($path) {
         '/api/buildings/upgrade' => BuildingProgression::startUpgrade($db, $playerId, $key),
@@ -169,6 +175,7 @@ try {
         : BuildingActionReceipt::execute($db, $playerId, $requestId, $path, $key, $operation);
     $reply(200, $result);
 } catch (InvalidArgumentException $e) {
+    if ($resortFields !== null) $reply(400, ['status'=>'error','message'=>'Invalid resort key']);
     $reply(400, ['status'=>'error','message'=>$isWaveCompletion ? 'Invalid wave result' : 'Unknown building']);
 } catch (DomainException $e) {
     $message = $e->getMessage();
