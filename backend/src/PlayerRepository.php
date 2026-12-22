@@ -54,12 +54,27 @@ final class PlayerRepository
         if (!$player) return null;
         $player['resort_rating'] = (float) $player['resort_rating'];
 
-        if ($elapsed >= 10000000) {
+        $config = require __DIR__ . '/../config/offline.php';
+        if ($elapsed > 0 && $elapsed >= $config['min_seconds'] * 1000000) {
+            $window = min($elapsed, $config['max_seconds'] * 1000000);
+            $earned = intdiv($window, $config['seconds_per_coin'] * 1000000);
+            $coins = max(0, min($earned, $config['coin_limit'], 2147483647 - (int) $player['coins']));
+            if ($coins > 0) {
+                $db->prepare('UPDATE players SET coins = coins + ? WHERE id = ?')->execute([$coins, $playerId]);
+                $player['coins'] += $coins;
+            }
+
+            $production = GardenProgression::advanceOffline(
+                $db, $playerId, $elapsed, $window, $config['ingredient_limits']
+            );
             $player['offline'] = [
                 'seconds' => intdiv($elapsed, 1000000),
                 'repairs' => $repairs,
                 'upgrades' => $upgrades,
-                'ingredients' => GardenProgression::advanceOffline($db, $playerId, $elapsed),
+                'coins' => $coins,
+                'credited_seconds' => intdiv($window, 1000000),
+                'limited' => $window < $elapsed || $coins < $earned || $production['limited'],
+                'ingredients' => $production['ingredients'],
             ];
         }
 

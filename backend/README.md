@@ -70,9 +70,20 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 
 On game launch and return to the foreground, Unity requests a player snapshot through `POST /api/player/resume`. A local exit timestamp is stored per session. The database limits the reported absence to the time since the last snapshot or heartbeat. Unity sends an activity heartbeat every 30 seconds while active. If the game crashes or the session changes, the last server timestamp is the fallback. The first snapshot establishes the baseline.
 
-Absences of at least 10 seconds enable automatic collection from the garden and animal building. One batch already ready at departure can be collected once. Production follows unlocked recipes and level speeds, carrying partial time into the next batch. [Offline settings](config/offline.php) bound the production interval and ingredients per absence. Repairs and upgrades finish on their normal deadlines. Waves, days and coin rewards do not advance automatically.
+Absences of at least 10 seconds enable automatic collection from the garden and animal building. One batch already ready at departure can be collected once. Production follows unlocked recipes and level speeds, carrying partial time into the next batch. Repairs and upgrades finish on their normal deadlines. Waves, days and wave rewards do not advance automatically.
 
-The server locks the player, applies inventory credits, advances timers and records activity in the same transaction. The summary shows actual credited quantities. Repeating the request immediately returns current state without paying twice. If a response is lost after commit, the updated balance persists but the summary may be missed.
+[Offline settings](config/offline.php) control the following defaults per absence. Rebuild the API after changing them.
+
+| Setting | Default |
+| --- | --- |
+| Eligible time | At least 10 seconds, up to 8 hours |
+| Passive coins | 1 per full minute of eligible time, up to 240 |
+| Fruit / Vegetable / Meat | 90 / 60 / 60 |
+| Herbs / Eggs | 40 / 40 |
+
+The limits apply to new rewards. Existing holdings are preserved. The server also limits each balance to the Unity integer range. The summary distinguishes actual time away (`seconds`) from the production window (`credited_seconds`). It shows only the coins and ingredients added to the save and flags any reduction via `limited`.
+
+The server locks the player, applies coin and inventory credits, advances timers and records activity in the same transaction. The summary shows actual credited quantities. Repeating the request immediately returns current state without paying twice. If a response is lost after commit, the updated balance persists but the summary may be missed.
 
 To check the feature in SampleScene, enter Play Mode, wait for the player to load, exit and restart after 30 seconds. Check the welcome panel, dismiss it with Continue and compare the inventory. Ordinary player refreshes should leave automatic collection disabled.
 

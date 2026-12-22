@@ -66,6 +66,9 @@ public class PlayerBuildingData
 public class OfflineSummary
 {
     public int seconds;
+    public int credited_seconds;
+    public int coins;
+    public bool limited;
     public int repairs;
     public int upgrades;
     public PlayerInventoryData[] ingredients;

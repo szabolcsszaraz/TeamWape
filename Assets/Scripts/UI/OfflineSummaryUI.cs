@@ -24,24 +24,38 @@ public static class OfflineSummaryUI
         Image shade = Box(canvas.transform, "Backdrop", 0, 0, 0, new Color32(5, 23, 38, 135));
         shade.rectTransform.anchorMin = Vector2.zero;
         shade.rectTransform.anchorMax = Vector2.one;
-        Image card = Box(shade.transform, "Summary", 680, 560, 0, new Color32(17, 47, 65, 252));
-        Label(card.transform, "Welcome back!", 211, 46, 60);
-        TimeSpan time = TimeSpan.FromSeconds(summary.seconds);
-        Label(card.transform, $"Time away   {(int)time.TotalHours}h {time.Minutes}m {time.Seconds}s", 146, 26, 40);
+        Image card = Box(shade.transform, "Summary", 680, 640, 0, new Color32(17, 47, 65, 252));
+        Label(card.transform, "Welcome back!", 260, 46, 60);
+        Label(card.transform, $"Time away   {Duration(summary.seconds)}", 201, 26, 40);
+        if (summary.limited)
+        {
+            string note = summary.credited_seconds < summary.seconds
+                ? $"Offline rewards limited to {Duration(summary.credited_seconds)}"
+                : "Offline reward limit reached";
+            Label(card.transform, $"<color=#FFDA86>{note}</color>", 158, 23, 36);
+        }
 
         var text = new StringBuilder();
+        if (summary.coins > 0)
+            text.AppendLine($"Coins   <color=#FFDA86>+{summary.coins}</color>");
         if (summary.ingredients != null)
             foreach (var item in summary.ingredients)
                 text.AppendLine($"{(IngredientType)item.ingredient_type}   <color=#94EDC0>+{item.amount}</color>");
         if (summary.repairs > 0) text.AppendLine($"Repairs completed   {summary.repairs}");
         if (summary.upgrades > 0) text.AppendLine($"Upgrades completed   {summary.upgrades}");
-        Label(card.transform, text.Length == 0 ? "Production is still in progress." : text.ToString().TrimEnd(), -13, 27, 255);
+        Label(card.transform, text.Length == 0 ? "No new rewards this time." : text.ToString().TrimEnd(), -34, 26, 310);
 
-        Image bar = Box(card.transform, "Continue", 300, 70, -207, new Color32(24, 132, 105, 255));
+        Image bar = Box(card.transform, "Continue", 300, 70, -257, new Color32(24, 132, 105, 255));
         Button button = bar.gameObject.AddComponent<Button>();
         button.targetGraphic = bar;
         button.onClick.AddListener(() => UnityEngine.Object.Destroy(overlay));
         Label(bar.transform, "Continue", 0, 30, 60);
+    }
+
+    private static string Duration(int seconds)
+    {
+        TimeSpan time = TimeSpan.FromSeconds(seconds);
+        return $"{(int)time.TotalHours}h {time.Minutes}m {time.Seconds}s";
     }
 
     private static Image Box(Transform parent, string name, float width, float height, float y, Color color)
