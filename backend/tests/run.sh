@@ -46,9 +46,14 @@ api_address=$(php -r '
     if ($socket === false) exit(1);
     echo stream_socket_get_name($socket, false);
 ')
-php -S "$api_address" -t public public/index.php >"$work_dir/api.log" 2>&1 &
-api_pid=$!
-if ! php tests/integration.php "http://$api_address"; then
-    cat "$work_dir/api.log" >&2
-    exit 1
-fi
+for phase in initial restart; do
+    php -S "$api_address" -t public public/index.php >"$work_dir/api.log" 2>&1 &
+    api_pid=$!
+    if ! php tests/integration.php "http://$api_address" "$phase"; then
+        cat "$work_dir/api.log" >&2
+        exit 1
+    fi
+    kill "$api_pid"
+    wait "$api_pid" || true
+    api_pid=
+done

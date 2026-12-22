@@ -90,6 +90,12 @@ $token = bin2hex(random_bytes(32));
 request('/api/player', 401);
 
 $db = Database::connect();
+$restarted = ($argv[2] ?? '') === 'restart';
+if ($restarted) {
+    $token = ApiAuthentication::issue($db, 1);
+    require __DIR__ . '/resort.php';
+    exit;
+}
 passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStatus);
 expect($initStatus, 0, 'Fresh demo initialization succeeds');
 expect(PlayerInitialization::create($db), 2, 'Explicit demo ID preserves automatic IDs');
@@ -337,4 +343,5 @@ expect($initStatus, 0, 'Demo initialization can run twice');
 expect((int) player()['resources'], 155, 'Repeated initialization preserves progress');
 
 require __DIR__ . "/offline.php";
+require __DIR__ . '/resort.php';
 echo "Backend integration tests passed.\n";
