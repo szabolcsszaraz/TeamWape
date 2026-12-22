@@ -68,6 +68,18 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 
 ## Offline progress
 
+| Protected during absence | Allowed changes |
+| --- | --- |
+| Resort rating, guest satisfaction, Gems, Resources, day and wave | None from elapsed time. Only gameplay can update these values. |
+| Coins and ingredient stock | Positive credits within the configured limits and remaining storage space |
+| Level and total XP | Completed repairs and upgrades may grant XP. Current XP can roll over on level-up. |
+| Buildings, production, workers and areas | Paid construction can finish and batches can rotate. Staffing, worker levels and ownership remain unchanged. Timed boosts still expire at their server deadline. |
+
+Returning to the foreground resumes guest waiting time. Restarting shows the last completed
+wave's satisfaction, or the last locally observed score if a wave was interrupted on this
+device. Starting a new wave clears the score. Guest queues are not replayed.
+A pending action sent before disconnecting may still complete and charge its original price.
+
 On game launch and return to the foreground, Unity requests a player snapshot through `POST /api/player/resume`. A local exit timestamp is stored per session. The database limits the reported absence to the time since the last snapshot or heartbeat. Unity sends an activity heartbeat every 30 seconds while active. If the game crashes or the session changes, the last server timestamp is the fallback. The first snapshot establishes the baseline.
 
 Absences of at least 10 seconds enable automatic collection from the garden and animal building. One batch already ready at departure can be collected once. Production follows unlocked recipes and level speeds, carrying partial time into the next batch. Repairs and upgrades finish on their normal deadlines. Waves, days and wave rewards do not advance automatically.
