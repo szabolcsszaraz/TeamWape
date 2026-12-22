@@ -227,6 +227,8 @@ public class ApiClient : MonoBehaviour
 
     private AutosaveJournal journal;
     private int savedDay;
+    private bool sessionRejected;
+    private OfflineSummary pendingSummary;
     private bool resumePending = true;
     private bool away;
     private bool started;
@@ -239,18 +241,17 @@ public class ApiClient : MonoBehaviour
     private bool actionRequestInProgress;
     private bool refreshRequested;
     private bool retryPlayerLoad;
-    private bool retryWave;
     private float nextRecoveryTime;
     private ServicePerformanceTracker performanceTracker;
     private WaveCompletionRequest pendingWave;
 
     private const float RecoveryInterval = 5f;
-    private const int MaxActionAttempts = 3;
+    private const int FastRetryAttempts = 3;
 
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
     public bool HasPendingWave => pendingWave != null;
-    public bool CanSendPlayerAction => IsPlayerLoaded && !away && !retryPlayerLoad &&
+    public bool CanSendPlayerAction => IsPlayerLoaded && !away && !sessionRejected && !retryPlayerLoad &&
         !HasPendingWave && !playerRequestInProgress && !actionRequestInProgress;
     public int LastCompletedWave { get; private set; }
     public string ProgressStatus { get; private set; }
@@ -289,9 +290,7 @@ public class ApiClient : MonoBehaviour
         if (Time.unscaledTime < nextRecoveryTime || playerRequestInProgress || actionRequestInProgress)
             return;
 
-        if (retryWave)
-            RetryWaveSave();
-        else if (retryPlayerLoad && !HasPendingWave)
+        if (retryPlayerLoad && !HasPendingWave)
             RefreshPlayer();
     }
 
@@ -338,10 +337,7 @@ public class ApiClient : MonoBehaviour
         away = false;
         resumePending = true;
         if (!started) return;
-        if (HasPendingWave && retryWave)
-            RetryWaveSave();
-        else
-            RefreshPlayer();
+        RefreshPlayer();
     }
 
     private UnityWebRequest PlayerRequest(bool resuming)
@@ -427,6 +423,7 @@ public class ApiClient : MonoBehaviour
         string error = null;
         bool retryable = false;
         bool resuming = resumePending;
+        bool restore = false;
         using (UnityWebRequest request = PlayerRequest(resuming))
         {
             request.timeout = 10;
@@ -440,13 +437,20 @@ public class ApiClient : MonoBehaviour
                         PlayerResponse result = JsonUtility.FromJson<PlayerResponse>(request.downloadHandler.text);
                         if (result != null && result.status == "ok" && IsValidSnapshot(result.player))
                         {
-                            ApplyPlayer(result.player);
+                            journal = new AutosaveJournal(result.player.save_id);
+                            restore = !IsPlayerLoaded && journal.TryRead(out _, out _);
+                            if (!restore) ApplyPlayer(result.player);
                             if (resuming && !away)
                             {
                                 resumePending = false;
                                 PlayerPrefs.DeleteKey(exitKey);
                                 PlayerPrefs.Save();
-                                OfflineSummaryUI.Show(result.player.offline);
+                                pendingSummary = result.player.offline;
+                            }
+                            if (!restore && pendingSummary != null)
+                            {
+                                OfflineSummaryUI.Show(pendingSummary);
+                                pendingSummary = null;
                             }
                             nextActivity = Time.unscaledTime + 30f;
                         }
@@ -470,6 +474,13 @@ public class ApiClient : MonoBehaviour
                 }
             }
         }
+        if (restore && error == null)
+        {
+            yield return RestorePending();
+            playerRequestInProgress = false;
+            if (!sessionRejected) RefreshPlayer();
+            yield break;
+        }
         playerRequestInProgress = false;
         if (error != null)
         {
@@ -488,6 +499,28 @@ public class ApiClient : MonoBehaviour
         }
     }
 
+    // A previous process may have stopped before or after the server committed.
+    // Reuse the exact request, then load fresh balances instead of an old receipt.
+    private IEnumerator RestorePending()
+    {
+        SetProgressStatus("Restoring interrupted save...");
+        while (!sessionRejected && journal.TryRead(out string path, out string body))
+        {
+            yield return SendAction<ApiActionStatus>(path, body, (_, result) => result.status == "ok",
+                _ => journal.Complete(path),
+                message =>
+                {
+                    if (sessionRejected)
+                    {
+                        SetProgressStatus(message);
+                        return;
+                    }
+                    journal.Complete(path);
+                    Debug.LogWarning("[API] Interrupted save rejected: " + message);
+                });
+        }
+    }
+
     private static bool IsValidSnapshot(PlayerData player)
     {
         return player != null && Guid.TryParse(player.save_id, out _) && player.id > 0 && player.resort_level > 0 && player.current_day > 0 &&
@@ -502,7 +535,6 @@ public class ApiClient : MonoBehaviour
 
     private void ApplyPlayer(PlayerData player)
     {
-        journal = new AutosaveJournal(player.save_id);
         savedDay = player.current_day;
         LastCompletedWave = player.last_completed_wave;
         ResortProgressionManager progression = FindFirstObjectByType<ResortProgressionManager>();
@@ -629,7 +661,6 @@ public class ApiClient : MonoBehaviour
             return;
         }
 
-        retryWave = false;
         IsWaveSaving = true;
         SetProgressStatus("Saving wave...");
         StartCoroutine(SaveWave(pendingWave));
@@ -676,14 +707,11 @@ public class ApiClient : MonoBehaviour
         OnWaveSaved?.Invoke(result);
     }
 
-    private void HandleWaveSaveError(string error, bool retryable)
+    private void HandleWaveSaveError(string error)
     {
         IsWaveSaving = false;
-        retryWave = retryable;
-        nextRecoveryTime = Time.unscaledTime + RecoveryInterval;
-        SetProgressStatus(retryable
-            ? "Wave save interrupted. Reconnecting..."
-            : "Wave save failed. Press Next Day to retry.");
+        if (!sessionRejected) journal.Complete(AutosaveJournal.Wave);
+        SetProgressStatus(sessionRejected ? error : "Wave save failed. Press Next Day to retry.");
         Debug.LogWarning("[API] Wave save failed: " + error);
     }
 
@@ -912,7 +940,6 @@ public class ApiClient : MonoBehaviour
         }
 
         actionRequestInProgress = true;
-        bool needsReconciliation = false;
         bool refreshed = false;
         T savedResult = null;
         SetProgressStatus("Saving action...");
@@ -925,11 +952,10 @@ public class ApiClient : MonoBehaviour
                 savedResult = result;
                 if (!waitForSnapshot)
                     ok?.Invoke(result);
-            }, (error, retryable) =>
+            }, error =>
             {
-                if (!retryable) journal.Complete(endpoint);
-                needsReconciliation = retryable;
-                SetProgressStatus(retryable ? "Action interrupted. Checking player state..." : error);
+                if (!sessionRejected) journal.Complete(endpoint);
+                SetProgressStatus(error);
                 fail?.Invoke(error);
             });
 
@@ -947,18 +973,18 @@ public class ApiClient : MonoBehaviour
         }
 
         // A replayed receipt describes the original operation. Always fetch current balances and timers.
-        if (needsReconciliation)
-            retryPlayerLoad = true;
+        if (sessionRejected) yield break;
         if (!refreshed || refreshRequested)
             RefreshPlayer();
     }
 
     private IEnumerator SendAction<T>(string endpoint, string body, Func<string, T, bool> isValid,
-        Action<T> ok, Action<string, bool> fail)
+        Action<T> ok, Action<string> fail)
         where T : class
     {
-        for (int attempt = 1; attempt <= MaxActionAttempts; attempt++)
+        for (int attempt = 1; ; attempt++)
         {
+            while (away) yield return null;
             string error;
             bool retryable;
             using (UnityWebRequest request = new UnityWebRequest(baseUrl.TrimEnd('/') + endpoint, "POST"))
@@ -969,7 +995,8 @@ public class ApiClient : MonoBehaviour
                 request.SetRequestHeader("Content-Type", "application/json");
                 if (!SetAuthorization(request, out error))
                 {
-                    fail?.Invoke(error, false);
+                    sessionRejected = true;
+                    fail?.Invoke(error);
                     yield break;
                 }
                 yield return request.SendWebRequest();
@@ -988,16 +1015,19 @@ public class ApiClient : MonoBehaviour
                 else
                 {
                     error = ReadApiError(request);
+                    sessionRejected = request.responseCode == 401;
                     retryable = IsTransientFailure(request);
                 }
             }
 
-            if (!retryable || attempt == MaxActionAttempts)
+            if (!retryable)
             {
-                fail?.Invoke(error, retryable);
+                fail?.Invoke(error);
                 yield break;
             }
-            yield return new WaitForSecondsRealtime(attempt);
+            if (attempt == FastRetryAttempts)
+                SetProgressStatus("Save interrupted. Reconnecting...");
+            yield return new WaitForSecondsRealtime(attempt < FastRetryAttempts ? attempt : RecoveryInterval);
         }
     }
 
