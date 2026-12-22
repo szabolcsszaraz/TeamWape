@@ -81,6 +81,7 @@ public class TouristServiceRoute : MonoBehaviour
         // Wait one frame so TouristNeeds has assigned the needs and
         // TouristNavigation has snapped onto the NavMesh.
         yield return null;
+        while (Time.timeScale == 0f) yield return null;
 
         spawnPosition = transform.position;
 
@@ -258,9 +259,9 @@ public class TouristServiceRoute : MonoBehaviour
         {
             float waitedForSeat = 0f;
 
-            while (!currentTicket.IsFinished)
+            while (Time.timeScale == 0f || !currentTicket.IsFinished)
             {
-                if (!currentTicket.IsInService)
+                if (Time.timeScale > 0f && !currentTicket.IsInService)
                 {
                     waitedForSeat += Time.deltaTime;
 

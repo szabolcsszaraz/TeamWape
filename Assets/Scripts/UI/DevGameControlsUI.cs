@@ -142,7 +142,7 @@ public class DevGameControlsUI : MonoBehaviour
 
         if (endDayButton != null)
         {
-            endDayButton.interactable = isActive;
+            endDayButton.interactable = isActive && (dayManager.CanPlay || (apiClient != null && !apiClient.IsPlayerLoaded));
         }
 
         if (nextDayButton != null)

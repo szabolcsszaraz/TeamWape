@@ -135,6 +135,7 @@ public class WaveManager : MonoBehaviour
     {
         for (int i = 0; i < touristsPerWave; i++)
         {
+            while (Time.timeScale == 0f) yield return null;
             if (!IsWaveActive)
             {
                 spawnCoroutine = null;
