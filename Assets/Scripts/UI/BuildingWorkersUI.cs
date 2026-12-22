@@ -550,6 +550,15 @@ public class BuildingWorkersUI : MonoBehaviour
             }
 
             ServiceBuilding selectedBoost = pendingEnergyBoost;
+            ApiClient api = FindFirstObjectByType<ApiClient>();
+            if (api != null)
+            {
+                if (!api.CanSendPlayerAction || !selectedBoost.CanActivateEnergyBoost) return;
+                api.BoostService(selectedBoost.GetComponent<WorkerAssignment>().AssignmentKey);
+                CloseSkipConfirmation();
+                return;
+            }
+
             bool activated = selectedBoost.TryActivateEnergyBoostWithGems(
                 gemsManager
             );

@@ -75,8 +75,27 @@ public class OfflineSummary
 }
 
 [Serializable]
+public class SavedWorker
+{
+    public string worker_key;
+    public string building_key;
+    public int performance_level;
+}
+
+[Serializable]
+public class SavedServiceBoost
+{
+    public string building_key;
+    public int used_day;
+    public float remaining_seconds;
+}
+
+[Serializable]
 public class PlayerData
 {
+    public SavedWorker[] workers;
+    public string[] unlocked_areas;
+    public SavedServiceBoost[] service_boosts;
     public OfflineSummary offline;
     public int id;
     public int coins;
@@ -225,7 +244,7 @@ public class ApiClient : MonoBehaviour
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
     public bool HasPendingWave => pendingWave != null;
-    public bool CanSendProductionAction => IsPlayerLoaded && !retryPlayerLoad &&
+    public bool CanSendPlayerAction => IsPlayerLoaded && !retryPlayerLoad &&
         !HasPendingWave && !playerRequestInProgress && !actionRequestInProgress;
     public int LastCompletedWave { get; private set; }
     public string ProgressStatus { get; private set; }
@@ -455,6 +474,8 @@ public class ApiClient : MonoBehaviour
             player.current_xp >= 0 && player.total_xp >= player.current_xp &&
             player.last_completed_wave >= 0 && player.resort_rating >= 0f && player.resort_rating <= 100f &&
             player.inventory != null && player.buildings != null &&
+            player.workers != null && player.workers.Length > 0 &&
+            player.unlocked_areas != null && player.service_boosts != null &&
             player.productions != null && player.conversion_rates != null;
     }
 
@@ -472,6 +493,8 @@ public class ApiClient : MonoBehaviour
         FindFirstObjectByType<ResortRatingManager>()?.LoadFromServer(player.resort_rating);
         FindFirstObjectByType<ResortUnlockManager>()?.RefreshFromServer();
 
+        foreach (var area in FindObjectsByType<ResortAreaPurchase>(FindObjectsSortMode.None))
+            area.LoadFromServer(player.unlocked_areas);
         LoadBuildings(player.buildings);
         LoadProduction(player.productions);
         PlayerResourcesManager resources = FindFirstObjectByType<PlayerResourcesManager>();
@@ -497,7 +520,39 @@ public class ApiClient : MonoBehaviour
                     day.LoadFromServer(player.current_day);
             }
         }
+        LoadStaffing(player);
         Debug.Log("[API] Player data loaded successfully.");
+    }
+
+    private static void LoadStaffing(PlayerData player)
+    {
+        var workers = FindObjectsByType<WorkerData>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        var buildings = FindObjectsByType<WorkerAssignment>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+        // Free old slots first so transfers and swaps never duplicate a worker.
+        foreach (var worker in workers)
+        {
+            var saved = Array.Find(player.workers, w => w.worker_key == worker.WorkerKey);
+            if (saved == null) continue;
+            worker.LoadFromServer(saved.performance_level);
+            foreach (var building in buildings)
+                if (building.AssignmentKey != saved.building_key)
+                    building.RemoveWorker(worker);
+        }
+
+        foreach (var building in buildings)
+        {
+            foreach (var saved in player.workers)
+            {
+                if (saved.building_key != building.AssignmentKey) continue;
+                var worker = Array.Find(workers, w => w.WorkerKey == saved.worker_key);
+                if (worker != null && !building.ContainsWorker(worker)) building.AddWorker(worker);
+            }
+
+            var boost = Array.Find(player.service_boosts, b => b.building_key == building.AssignmentKey);
+            if (building.TryGetComponent(out ServiceBuilding service))
+                service.LoadBoostFromServer(boost?.used_day ?? -1, boost?.remaining_seconds ?? 0f);
+        }
     }
 
     private static void LoadProduction(ProductionData[] states)
@@ -711,12 +766,12 @@ public class ApiClient : MonoBehaviour
 
     public void RequestProductionCollect(string key, Action done, Action<string> fail)
     {
-        PostProductionAction("/api/production/collect", key, done, fail);
+        PostBuildingKeyAction("/api/production/collect", key, done, fail);
     }
 
     public void RequestProductionUpgrade(string key, Action done, Action<string> fail)
     {
-        PostProductionAction("/api/production/upgrade", key, done, fail);
+        PostBuildingKeyAction("/api/production/upgrade", key, done, fail);
     }
 
     public void RequestIngredientConversion(IngredientType ingredient, Action done, Action<string> fail)
@@ -726,20 +781,63 @@ public class ApiClient : MonoBehaviour
             ingredient_type = (int)ingredient,
             request_id = Guid.NewGuid().ToString("N"),
         });
-        PostInventoryAction("/api/inventory/convert", body, done, fail);
+        PostPlayerAction("/api/inventory/convert", body, done, fail);
     }
 
-    private void PostProductionAction(string endpoint, string key, Action done, Action<string> fail)
+    [Serializable]
+    private class WorkerRequest
+    {
+        public string worker_key;
+        public string request_id = Guid.NewGuid().ToString("N");
+    }
+
+    [Serializable]
+    private class TransferRequest : WorkerRequest
+    {
+        public string building_key;
+    }
+
+    [Serializable]
+    private class AreaRequest
+    {
+        public string area_key;
+        public string request_id = Guid.NewGuid().ToString("N");
+    }
+
+    public void UpgradeWorker(string worker)
+    {
+        var body = new WorkerRequest { worker_key = worker };
+        PostPlayerAction("/api/workers/upgrade", JsonUtility.ToJson(body), null, null);
+    }
+
+    public void TransferWorker(string worker, string building, Action done)
+    {
+        var body = new TransferRequest { worker_key = worker, building_key = building };
+        PostPlayerAction("/api/workers/transfer", JsonUtility.ToJson(body), done, null);
+    }
+
+    public void UnlockArea(string area, Action finished)
+    {
+        var body = new AreaRequest { area_key = area };
+        PostPlayerAction("/api/areas/unlock", JsonUtility.ToJson(body), finished, _ => finished());
+    }
+
+    public void BoostService(string building)
+    {
+        PostBuildingKeyAction("/api/services/boost", building, null, null);
+    }
+
+    private void PostBuildingKeyAction(string endpoint, string key, Action done, Action<string> fail)
     {
         string body = JsonUtility.ToJson(new BuildingUpgradeRequest
         {
             building_key = key,
             request_id = Guid.NewGuid().ToString("N"),
         });
-        PostInventoryAction(endpoint, body, done, fail);
+        PostPlayerAction(endpoint, body, done, fail);
     }
 
-    private void PostInventoryAction(string endpoint, string body, Action done, Action<string> fail)
+    private void PostPlayerAction(string endpoint, string body, Action done, Action<string> fail)
     {
         StartCoroutine(SavePlayerAction<ApiActionStatus>(
             endpoint, body, (_, result) => result.status == "ok",

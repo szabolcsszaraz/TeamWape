@@ -377,6 +377,20 @@ public class BuildingSelectionUI : MonoBehaviour
             return;
         }
 
+        ApiClient api = FindFirstObjectByType<ApiClient>();
+        if (api != null)
+        {
+            if (!api.CanSendPlayerAction) return;
+            WorkerAssignment destination = targetBuilding;
+            api.TransferWorker(selectedWorker.WorkerKey, destination.AssignmentKey, () =>
+            {
+                if (this != null && isActiveAndEnabled && destination != null)
+                    ShowBuildingPanel(destination);
+            });
+            CancelTransfer();
+            return;
+        }
+
         WorkerData workerToMove = selectedWorker;
 
         WorkerAssignment originalBuilding = sourceBuilding;

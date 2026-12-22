@@ -44,7 +44,7 @@ public class GardenProduction : MonoBehaviour
         {
             int? cost = NextUpgradeCost;
             return isActiveAndEnabled && !upgradeInProgress && !requestPending &&
-                (apiClient == null || apiClient.CanSendProductionAction) &&
+                (apiClient == null || apiClient.CanSendPlayerAction) &&
                 coinsManager != null && cost.HasValue && coinsManager.HasEnoughCoins(cost.Value);
         }
     }
@@ -64,7 +64,7 @@ public class GardenProduction : MonoBehaviour
         (serverState?.production_status == "ready" || RemainingSeconds <= 0f);
     public bool CanCollect => isActiveAndEnabled && !requestPending && IsBatchReady &&
         PlayerIngredientInventory.Instance != null &&
-        (apiClient == null || apiClient.CanSendProductionAction);
+        (apiClient == null || apiClient.CanSendPlayerAction);
 
     private void Awake()
     {
