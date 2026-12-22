@@ -105,7 +105,9 @@ public class DayStateManager : MonoBehaviour
             return;
         }
 
-        CurrentDay++;
-        StartActivePhase();
+        if (apiClient != null)
+            apiClient.StartNextDay(CurrentDay, LoadFromServer);
+        else
+            LoadFromServer(CurrentDay + 1);
     }
 }

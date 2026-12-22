@@ -93,6 +93,7 @@ public class SavedServiceBoost
 [Serializable]
 public class PlayerData
 {
+    public string save_id;
     public SavedWorker[] workers;
     public string[] unlocked_areas;
     public SavedServiceBoost[] service_boosts;
@@ -224,6 +225,8 @@ public class ApiClient : MonoBehaviour
     [Header("Backend Configuration")]
     [SerializeField] private string baseUrl = "http://localhost:8080";
 
+    private AutosaveJournal journal;
+    private int savedDay;
     private bool resumePending = true;
     private bool away;
     private float nextActivity;
@@ -244,7 +247,7 @@ public class ApiClient : MonoBehaviour
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
     public bool HasPendingWave => pendingWave != null;
-    public bool CanSendPlayerAction => IsPlayerLoaded && !retryPlayerLoad &&
+    public bool CanSendPlayerAction => IsPlayerLoaded && !away && !retryPlayerLoad &&
         !HasPendingWave && !playerRequestInProgress && !actionRequestInProgress;
     public int LastCompletedWave { get; private set; }
     public string ProgressStatus { get; private set; }
@@ -469,7 +472,7 @@ public class ApiClient : MonoBehaviour
 
     private static bool IsValidSnapshot(PlayerData player)
     {
-        return player != null && player.id > 0 && player.resort_level > 0 && player.current_day > 0 &&
+        return player != null && Guid.TryParse(player.save_id, out _) && player.id > 0 && player.resort_level > 0 && player.current_day > 0 &&
             player.coins >= 0 && player.gems >= 0 && player.resources >= 0 &&
             player.current_xp >= 0 && player.total_xp >= player.current_xp &&
             player.last_completed_wave >= 0 && player.resort_rating >= 0f && player.resort_rating <= 100f &&
@@ -481,6 +484,8 @@ public class ApiClient : MonoBehaviour
 
     private void ApplyPlayer(PlayerData player)
     {
+        journal = new AutosaveJournal(player.save_id);
+        savedDay = player.current_day;
         LastCompletedWave = player.last_completed_wave;
         ResortProgressionManager progression = FindFirstObjectByType<ResortProgressionManager>();
         if (progression != null)
@@ -600,6 +605,12 @@ public class ApiClient : MonoBehaviour
         if (!HasPendingWave || IsWaveSaving)
             return;
 
+        if (!journal.TryWrite(AutosaveJournal.Wave, JsonUtility.ToJson(pendingWave)))
+        {
+            SetProgressStatus("Cannot store wave. Check local storage and retry.");
+            return;
+        }
+
         retryWave = false;
         IsWaveSaving = true;
         SetProgressStatus("Saving wave...");
@@ -615,7 +626,7 @@ public class ApiClient : MonoBehaviour
         try
         {
             yield return SendAction<WaveCompletionResponse>(
-                "/api/waves/complete",
+                AutosaveJournal.Wave,
                 JsonUtility.ToJson(wave),
                 (_, response) => response.status == "ok" && response.wave_number == wave.wave_number,
                 ApplyWaveCompletion,
@@ -632,6 +643,8 @@ public class ApiClient : MonoBehaviour
 
     private void ApplyWaveCompletion(WaveCompletionResponse result)
     {
+        savedDay = pendingWave.day_number + 1;
+        journal.Complete(AutosaveJournal.Wave);
         LastCompletedWave = result.wave_number;
         FindFirstObjectByType<PlayerCoinsManager>()?.LoadFromServer(result.coins);
         FindFirstObjectByType<ResortProgressionManager>()?.LoadFromServer(
@@ -804,6 +817,30 @@ public class ApiClient : MonoBehaviour
         public string request_id = Guid.NewGuid().ToString("N");
     }
 
+    [Serializable]
+    private class NextDayRequest
+    {
+        public int day_number;
+        public string request_id = Guid.NewGuid().ToString("N");
+    }
+
+    public void StartNextDay(int day, Action<int> started)
+    {
+        if (!CanSendPlayerAction) return;
+        // Wave completion already advanced the server day and awarded progression.
+        if (savedDay > day)
+        {
+            started(savedDay);
+            return;
+        }
+        var body = new NextDayRequest { day_number = day };
+        PostPlayerAction("/api/player/next-day", JsonUtility.ToJson(body), () =>
+        {
+            savedDay = Math.Max(savedDay, day + 1);
+            started(savedDay);
+        }, null);
+    }
+
     public void UpgradeWorker(string worker)
     {
         var body = new WorkerRequest { worker_key = worker };
@@ -848,12 +885,11 @@ public class ApiClient : MonoBehaviour
         Action<T> ok, Action<string> fail, bool waitForSnapshot)
         where T : class
     {
-        while (playerRequestInProgress || actionRequestInProgress)
-            yield return null;
-
-        if (HasPendingWave)
+        if (!CanSendPlayerAction || !journal.TryWrite(endpoint, body))
         {
-            fail?.Invoke("Finish saving the wave before changing player state");
+            string reason = CanSendPlayerAction ? "Cannot store action. Check local storage." : "Player sync in progress.";
+            if (CanSendPlayerAction) SetProgressStatus(reason);
+            fail?.Invoke(reason);
             yield break;
         }
 
@@ -867,11 +903,13 @@ public class ApiClient : MonoBehaviour
             yield return SendAction(endpoint, body, isValid, result =>
             {
                 SetProgressStatus(null);
+                journal.Complete(endpoint);
                 savedResult = result;
                 if (!waitForSnapshot)
                     ok?.Invoke(result);
             }, (error, retryable) =>
             {
+                if (!retryable) journal.Complete(endpoint);
                 needsReconciliation = retryable;
                 SetProgressStatus(retryable ? "Action interrupted. Checking player state..." : error);
                 fail?.Invoke(error);

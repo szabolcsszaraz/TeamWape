@@ -46,6 +46,7 @@ $allowed = array_fill_keys(array_keys(ResortActions::FIELDS), 'POST') + [
     '/api/player' => 'GET',
     '/api/player/resume' => 'POST',
     '/api/player/activity' => 'POST',
+    '/api/player/next-day' => 'POST',
     '/api/waves/complete' => 'POST',
     '/api/buildings/upgrade' => 'POST',
     '/api/buildings/skip-upgrade' => 'POST',
@@ -124,11 +125,13 @@ if ($path === '/api/player/activity' || $path === '/api/player/resume') {
         $reply(503, ['status'=>'error','message'=>'Player sync unavailable']);
     }
 }
+$nextDay = $path === '/api/player/next-day';
 $isWaveCompletion = $path === '/api/waves/complete';
 $isConversion = $path === '/api/inventory/convert';
 $resortFields = ResortActions::FIELDS[$path] ?? null;
-$requiresReceipt = $resortFields !== null || $isConversion || str_starts_with($path, '/api/production/');
+$requiresReceipt = $nextDay || $resortFields !== null || $isConversion || str_starts_with($path, '/api/production/');
 $fields = match (true) {
+    $nextDay => ['day_number', 'request_id'],
     $resortFields !== null => [...$resortFields, 'request_id'],
     $isWaveCompletion => ['wave_number', 'day_number', 'total_requests', 'successful_requests', 'performance'],
     $isConversion => ['ingredient_type', 'request_id'],
@@ -141,7 +144,7 @@ $ingredient = $body['ingredient_type'] ?? null;
 if ($isConversion && (!is_int($ingredient) || $ingredient < 0 || $ingredient > 4)) {
     $reply(400, ['status'=>'error','message'=>'Invalid ingredient_type']);
 }
-if ($resortFields === null && !$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
+if (!$nextDay && $resortFields === null && !$isWaveCompletion && !$isConversion && (!is_array($body) || !isset($body['building_key']) ||
     !is_string($body['building_key']) || !preg_match('/^[a-z0-9_]{1,100}$/D', $body['building_key']))) {
     $reply(400, ['status'=>'error','message'=>'Invalid building_key']);
 }
@@ -153,6 +156,14 @@ if (!$isWaveCompletion && ($requiresReceipt || array_key_exists('request_id', $b
 }
 
 try {
+    if ($nextDay) {
+        $day = $body['day_number'] ?? null;
+        if (!is_int($day) || $day < 1 || $day >= 2147483647) {
+            $reply(400, ['status'=>'error','message'=>'Invalid day']);
+        }
+        $reply(200, BuildingActionReceipt::execute($db, $playerId, $requestId, $path, 'day_' . $day,
+            static fn() => PlayerRepository::advanceDay($db, $playerId, $day)));
+    }
     if ($isWaveCompletion) {
         $reply(200, WaveProgression::complete($db, $playerId, is_array($body) ? $body : []));
     }

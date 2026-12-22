@@ -100,6 +100,7 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | `POST /api/workers/transfer` | `worker_key`, destination `building_key`, `request_id` | Moves one worker to an available service building |
 | `POST /api/areas/unlock` | `area_key` (`second_island`), `request_id` | Costs 1500 Coins after wave 3 at resort level 2 or higher |
 | `POST /api/services/boost` | `building_key`, `request_id` | Once per building per day. Hotel costs 1 Gem for 10 seconds, other staffed services cost 3 Gems for 30 seconds |
+| `POST /api/player/next-day` | Current `day_number`, `request_id` | Advance one day when no wave already advanced it |
 | `POST /api/player/activity` | Empty JSON object | `status` |
 | `POST /api/player/resume` | `away_seconds` as a nonnegative 32-bit integer | Player snapshot with optional `offline` summary |
 | `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |

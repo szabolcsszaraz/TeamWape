@@ -18,6 +18,16 @@ final class PlayerRepository
             ->execute([$playerId]);
     }
 
+    // Called under the same player lock as purchases and wave completion.
+    public static function advanceDay(PDO $db, int $playerId, int $day): array
+    {
+        $stmt = $db->prepare('UPDATE player_progress SET current_day = current_day + 1
+                              WHERE player_id = ? AND current_day = ?');
+        $stmt->execute([$playerId, $day]);
+        if (!$stmt->rowCount()) throw new DomainException('Day is out of date');
+        return ['status' => 'ok'];
+    }
+
     public static function findById(PDO $db, int $playerId, ?int $awaySeconds = null): ?array
     {
         return PlayerTransaction::run($db, static fn() => self::readSnapshot($db, $playerId, $awaySeconds));
@@ -44,7 +54,7 @@ final class PlayerRepository
 
         $stmt = $db->prepare(
             'SELECT p.id, p.coins, p.gems, p.resources,
-                    pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day,
+                    pr.save_id, pr.resort_level, pr.current_xp, pr.total_xp, pr.current_day,
                     pr.last_completed_wave, pr.resort_rating
              FROM players p
              LEFT JOIN player_progress pr ON pr.player_id = p.id
