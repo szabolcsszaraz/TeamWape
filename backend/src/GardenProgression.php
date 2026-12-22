@@ -95,11 +95,10 @@ final class GardenProgression
 
     // The caller holds the player lock. Advance from the saved deadline, not
     // from login time, so partial cycles and the normal recipe order survive.
-    public static function advanceOffline(PDO $db, int $playerId, int $elapsedUs): array
-    {
-        $config = require __DIR__ . '/../config/offline.php';
-        $window = min($elapsedUs, $config['max_seconds'] * 1000000);
-        $limits = $config['ingredient_limits'];
+    public static function advanceOffline(
+        PDO $db, int $playerId, int $elapsedUs, int $window, array $limits
+    ): array {
+        $limited = false;
         $stmt = $db->prepare(
             "SELECT garden_key, current_level, ingredient_type, production_amount,
                     TIMESTAMPDIFF(MICROSECOND, production_ends_at, UTC_TIMESTAMP(6)) AS overdue
@@ -122,7 +121,8 @@ final class GardenProgression
             $amount = (int) $row['production_amount'];
             do {
                 $type = $recipes[$index][0];
-                $credit = min($amount, $limits[$type] - ($gains[$type] ?? 0));
+                $credit = min($amount, ($limits[$type] ?? 0) - ($gains[$type] ?? 0));
+                if ($credit < $amount) $limited = true;
                 if ($credit > 0) $gains[$type] = ($gains[$type] ?? 0) + $credit;
                 $index = ($index + 1) % count($recipes);
                 [, $seconds, $amount] = $recipes[$index];
@@ -139,11 +139,12 @@ final class GardenProgression
             $current = $stock->fetchColumn();
             if ($current === false) throw new RuntimeException('Missing inventory slot');
             $credit = min($amount, 2147483647 - (int) $current);
+            if ($credit < $amount) $limited = true;
             if ($credit <= 0) continue;
             $add->execute([$credit, $playerId, $type]);
             $awards[] = ['ingredient_type' => $type, 'amount' => $credit];
         }
-        return $awards;
+        return ['ingredients' => $awards, 'limited' => $limited];
     }
 
     private static function loadOrStart(PDO $db, int $playerId, string $key): array
