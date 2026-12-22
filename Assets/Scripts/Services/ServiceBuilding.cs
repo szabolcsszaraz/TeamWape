@@ -3,13 +3,6 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum ServiceLoadState
-{
-    Normal,
-    Overloaded,
-    Inactive
-}
-
 public class ServiceBuilding : MonoBehaviour
 {
     [Header("Service")]
@@ -213,6 +206,7 @@ public class ServiceBuilding : MonoBehaviour
             serviceQueue = GetComponent<ServiceQueue>();
         }
 
+        buildingRepair = GetComponentInParent<BuildingRepair>();
         workerAssignment = GetComponent<WorkerAssignment>();
 
         if (requiresWorkers && workerAssignment == null)
@@ -280,7 +274,7 @@ public class ServiceBuilding : MonoBehaviour
         isMissingRequiredWorkers =
             requiresWorkers && assignedWorkerCount == 0;
 
-        canOperate = !isMissingRequiredWorkers;
+        canOperate = IsOpenForGuests && !isMissingRequiredWorkers;
 
         RefreshWorkerSubscriptions();
         RecalculateBuildingPerformance();
@@ -439,8 +433,6 @@ public class ServiceBuilding : MonoBehaviour
 
         // A ruined building does not offer its need until it is repaired
         // (e.g. no Relax guests until the Pool is repaired).
-        buildingRepair = GetComponentInParent<BuildingRepair>();
-
         if (buildingRepair != null && !buildingRepair.IsRepaired)
         {
             buildingRepair.OnRepaired += HandleBuildingRepaired;
@@ -666,15 +658,19 @@ public class ServiceBuilding : MonoBehaviour
         return true;
     }
 
-    public void LoadBoostFromServer(int usedDay, float seconds)
+    public void RestoreServiceState(int usedDay, float seconds)
     {
         lastEnergyBoostUsedDay = usedDay;
         energyBoostRemainingTime = Mathf.Max(0, seconds);
         bool active = energyBoostRemainingTime > 0;
-        if (active == isEnergyBoostActive) return;
+        bool changed = active != isEnergyBoostActive;
         isEnergyBoostActive = active;
-        RecalculateBuildingPerformance();
-        OnEnergyBoostStateChanged?.Invoke(this, active);
+
+        // A foreground resume preserves existing tickets. A fresh launch has no queue.
+        occupiedSeats = activeServices.Count;
+        if (needsManager != null) CalculateServiceLoad(needsManager.GetNeed(serviceNeed));
+        RefreshWorkerRequirement();
+        if (changed) OnEnergyBoostStateChanged?.Invoke(this, active);
     }
 
     private void UpdateEnergyBoost()
@@ -725,22 +721,8 @@ public class ServiceBuilding : MonoBehaviour
 
     private void UpdateCurrentServiceState()
     {
-        ServiceLoadState newState;
-
-        if (!canOperate)
-        {
-            newState = ServiceLoadState.Inactive;
-        }
-        else if (totalLoad > seats)
-        {
-            newState = ServiceLoadState.Overloaded;
-        }
-        else
-        {
-            newState = ServiceLoadState.Normal;
-        }
-
-        UpdateServiceState(newState);
+        UpdateServiceState(ServiceCondition.Evaluate(
+            IsOpenForGuests, isMissingRequiredWorkers, totalLoad, seats));
     }
 
     private void UpdateServiceState(ServiceLoadState newState)
@@ -855,6 +837,7 @@ public class ServiceBuilding : MonoBehaviour
     private void HandleBuildingRepaired(BuildingRepair repair)
     {
         repair.OnRepaired -= HandleBuildingRepaired;
+        RefreshWorkerRequirement();
         StopEarlyNeedUnlock();
 
         if (needsManager != null)

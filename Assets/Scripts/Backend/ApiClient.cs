@@ -574,8 +574,6 @@ public class ApiClient : MonoBehaviour
         {
             WaveManager.Instance?.LoadFromServer(LastCompletedWave);
             DayStateManager.Instance?.LoadFromServer(player.current_day);
-            IsPlayerLoaded = true;
-            SetProgressStatus(null);
         }
         else
         {
@@ -592,6 +590,11 @@ public class ApiClient : MonoBehaviour
         GuestSatisfactionManager.Instance?.RestoreScore(player.save_id, player.current_day,
             player.last_completed_wave, player.guest_satisfaction);
         LoadStaffing(player);
+        if (!IsPlayerLoaded)
+        {
+            IsPlayerLoaded = true;
+            SetProgressStatus(null);
+        }
         Debug.Log("[API] Player data loaded successfully.");
     }
 
@@ -622,7 +625,7 @@ public class ApiClient : MonoBehaviour
 
             var boost = Array.Find(player.service_boosts, b => b.building_key == building.AssignmentKey);
             if (building.TryGetComponent(out ServiceBuilding service))
-                service.LoadBoostFromServer(boost?.used_day ?? -1, boost?.remaining_seconds ?? 0f);
+                service.RestoreServiceState(boost?.used_day ?? -1, boost?.remaining_seconds ?? 0f);
         }
     }
 
