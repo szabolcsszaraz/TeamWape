@@ -22,6 +22,10 @@ public static class AutosaveTest
         Check(!journal.TryWrite(Upgrade, "{}"), "Pending purchase overwritten");
         Check(journal.TryWrite(AutosaveJournal.Wave, WaveBody), "Wave not recorded");
         Check(journal.TryWrite(AutosaveJournal.Wave, WaveBody), "Duplicate checkpoint rejected");
+        var score = new GuestSatisfactionCheckpoint();
+        Check(score.TryRestore(Save, 4, 3, 80f, out float value) && value == 80f, "Missing server score");
+        score.Save(92.5f);
+        PlayerPrefs.Save();
         Debug.Log("BeforeQuit passed");
     }
 
@@ -37,6 +41,16 @@ public static class AutosaveTest
             "Wave missing or changed");
         journal.Complete(path);
         Check(!journal.TryRead(out _, out _), "Acknowledged requests remain");
+        var score = new GuestSatisfactionCheckpoint();
+        Check(score.TryRestore(Save, 4, 3, 80f, out float value) && value == 92.5f, "Interrupted score lost");
+        Check(!score.TryRestore(Save, 4, 3, 80f, out _), "Refresh overwrote active score");
+        var otherScore = new GuestSatisfactionCheckpoint();
+        Check(otherScore.TryRestore(Guid.NewGuid().ToString(), 4, 3, 0f, out value) && value == 0f,
+            "Another save inherited satisfaction");
+        Check(otherScore.TryRestore(Save, 5, 4, 75f, out value) && value == 75f, "Stale score replaced a new wave");
+        score.StartWave();
+        Check(new GuestSatisfactionCheckpoint().TryRestore(Save, 4, 3, 80f, out value) && value == 80f,
+            "New wave retained the interrupted score");
         Debug.Log("AfterRestart passed");
     }
 }

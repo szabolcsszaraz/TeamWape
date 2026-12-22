@@ -68,6 +68,18 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 
 ## Offline progress
 
+| Protected during absence | Allowed changes |
+| --- | --- |
+| Resort rating, guest satisfaction, Gems, Resources, day and wave | None from elapsed time. Only gameplay can update these values. |
+| Coins and ingredient stock | Positive credits within the configured limits and remaining storage space |
+| Level and total XP | Completed repairs and upgrades may grant XP. Current XP can roll over on level-up. |
+| Buildings, production, workers and areas | Paid construction can finish and batches can rotate. Staffing, worker levels and ownership remain unchanged. Timed boosts still expire at their server deadline. |
+
+Returning to the foreground resumes guest waiting time. Restarting shows the last completed
+wave's satisfaction, or the last locally observed score if a wave was interrupted on this
+device. Starting a new wave clears the score. Guest queues are not replayed.
+A pending action sent before disconnecting may still complete and charge its original price.
+
 On game launch and return to the foreground, Unity requests a player snapshot through `POST /api/player/resume`. A local exit timestamp is stored per session. The database limits the reported absence to the time since the last snapshot or heartbeat. Unity sends an activity heartbeat every 30 seconds while active. If the game crashes or the session changes, the last server timestamp is the fallback. The first snapshot establishes the baseline.
 
 Absences of at least 10 seconds enable automatic collection from the garden and animal building. One batch already ready at departure can be collected once. Production follows unlocked recipes and level speeds, carrying partial time into the next batch. Repairs and upgrades finish on their normal deadlines. Waves, days and wave rewards do not advance automatically.
@@ -103,7 +115,7 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | `POST /api/player/next-day` | Current `day_number`, `request_id` | Advance one day when no wave already advanced it |
 | `POST /api/player/activity` | Empty JSON object | `status` |
 | `POST /api/player/resume` | `away_seconds` as a nonnegative 32-bit integer | Player snapshot with optional `offline` summary |
-| `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
+| `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` and optional `guest_satisfaction` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
 | `POST /api/buildings/repair` | `building_key`, `request_id` | `status`, `building_key`, `coins_remaining`, `duration_seconds` |
 | `POST /api/buildings/upgrade` | `building_key`, `request_id` | Repair-start fields plus `current_level` and `target_level` |
 | `POST /api/buildings/skip-repair` | `building_key`, `request_id` | `status`, `building_key`, Gems spent and remaining, awarded XP, and current progression |

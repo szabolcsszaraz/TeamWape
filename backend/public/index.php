@@ -133,7 +133,7 @@ $requiresReceipt = $nextDay || $resortFields !== null || $isConversion || str_st
 $fields = match (true) {
     $nextDay => ['day_number', 'request_id'],
     $resortFields !== null => [...$resortFields, 'request_id'],
-    $isWaveCompletion => ['wave_number', 'day_number', 'total_requests', 'successful_requests', 'performance'],
+    $isWaveCompletion => ['wave_number', 'day_number', 'total_requests', 'successful_requests', 'performance', 'guest_satisfaction'],
     $isConversion => ['ingredient_type', 'request_id'],
     default => ['building_key', 'request_id'],
 };

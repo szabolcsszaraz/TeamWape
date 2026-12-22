@@ -38,6 +38,7 @@ try {
              current_xp = 0,
              total_xp = 0,
              resort_rating = 50,
+             guest_satisfaction = 0,
              current_day = 1,
              day_phase = 'day',
              last_completed_wave = 0,
