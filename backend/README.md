@@ -145,3 +145,21 @@ Errors return `{"status":"error","message":"..."}`.
 | A migration reports a checksum mismatch | Restore the applied SQL file from Git and put changes in a new numbered migration. |
 
 Run the backend integration suite with `sh backend/tests/run.sh` from the repository root. It uses a disposable MariaDB container, PHP CLI, and temporary credentials. It restarts the PHP server and opens a new player session to verify restoration and retry safety. Set `TEAMWAPE_TEST_DB_IMAGE=mariadb:11.4` if that is the supported image already available locally.
+
+## Automatic saving
+
+| Event | Saved checkpoint |
+| --- | --- |
+| Building repair, upgrade or timer skip | Payment, building state, completion time and any XP granted |
+| Worker upgrade or transfer, island purchase, service boost | Staffing, ownership, daily usage, boost expiry and payment |
+| Production collection, production upgrade or ingredient conversion | Inventory, resources, production timer and payment |
+| Completed wave | Wave result, coins, XP, level, rating and next day in one transaction |
+| Start Next Day without a wave | Next day only, without wave rewards |
+| Pause, focus loss or quit | Flush outstanding requests and exit time locally. Confirmed changes already live in MariaDB. |
+
+The client records an action before sending it. A completed wave can wait behind that action.
+On restart Unity uses the authenticated save ID to recover those requests in order, then reads
+the current server state. Retries reuse the original request ID or wave number. A demo reset
+creates a new save ID, so a fresh game does not inherit pending requests from the previous save.
+Unfinished guest queues are not checkpoints. Do not clear local application data while offline
+if requests still need to sync.
