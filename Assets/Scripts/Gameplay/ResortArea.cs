@@ -52,6 +52,12 @@ public class ResortArea : MonoBehaviour
         SetState(canAfford ? AreaState.Purchasable : AreaState.Available);
     }
 
+    public void LoadFromServer(bool unlocked)
+    {
+        if (startsUnlocked || unlocked) MarkPurchased();
+        else if (currentState == AreaState.Unlocked) SetState(AreaState.Locked);
+    }
+
     public void MarkPurchased()
     {
         SetState(AreaState.Unlocked);

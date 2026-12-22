@@ -6,6 +6,9 @@ using UnityEngine;
 [DefaultExecutionOrder(-50)]
 public class WorkerAssignment : MonoBehaviour
 {
+    [SerializeField] private string assignmentKey;
+    public string AssignmentKey => assignmentKey;
+
     [Header("Worker Slots")]
     [SerializeField, Min(1)]
     private int maxWorkerSlots = 3;

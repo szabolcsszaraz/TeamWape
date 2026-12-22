@@ -7,6 +7,15 @@ using UnityEngine.UI;
 [RequireComponent(typeof(ResortAreaRequirements), typeof(ResortArea))]
 public class ResortAreaPurchase : MonoBehaviour
 {
+    [SerializeField] private string areaKey;
+
+    public void LoadFromServer(string[] unlockedAreas)
+    {
+        area.LoadFromServer(System.Array.IndexOf(unlockedAreas, areaKey) >= 0);
+        ApplyAreaState();
+        RefreshPurchaseState();
+    }
+
     [Header("Purchase")]
     [SerializeField] private PlayerCoinsManager coinsManager;
 
@@ -154,6 +163,16 @@ public class ResortAreaPurchase : MonoBehaviour
         if (area.CurrentState != AreaState.Purchasable)
             return;
 
+        ApiClient api = FindFirstObjectByType<ApiClient>();
+        if (api != null)
+        {
+            if (!api.CanSendPlayerAction) return;
+            purchaseInProgress = true;
+            buyButton.interactable = false;
+            api.UnlockArea(areaKey, FinishPurchase);
+            return;
+        }
+
         purchaseInProgress = true;
 
         try
@@ -170,6 +189,13 @@ public class ResortAreaPurchase : MonoBehaviour
             purchaseInProgress = false;
             RefreshPurchaseState();
         }
+    }
+
+    private void FinishPurchase()
+    {
+        if (this == null) return;
+        purchaseInProgress = false;
+        RefreshPurchaseState();
     }
 
     private void ApplyAreaState()

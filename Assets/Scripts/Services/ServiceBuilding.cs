@@ -665,6 +665,17 @@ public class ServiceBuilding : MonoBehaviour
         return true;
     }
 
+    public void LoadBoostFromServer(int usedDay, float seconds)
+    {
+        lastEnergyBoostUsedDay = usedDay;
+        energyBoostRemainingTime = Mathf.Max(0, seconds);
+        bool active = energyBoostRemainingTime > 0;
+        if (active == isEnergyBoostActive) return;
+        isEnergyBoostActive = active;
+        RecalculateBuildingPerformance();
+        OnEnergyBoostStateChanged?.Invoke(this, active);
+    }
+
     private void UpdateEnergyBoost()
     {
         if (!isEnergyBoostActive)

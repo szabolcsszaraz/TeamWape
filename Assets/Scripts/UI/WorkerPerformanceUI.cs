@@ -95,6 +95,14 @@ public class WorkerPerformanceUI : MonoBehaviour
             return;
         }
 
+        ApiClient api = FindFirstObjectByType<ApiClient>();
+        if (api != null)
+        {
+            if (api.CanSendPlayerAction && wallet.HasEnoughCoins(cost))
+                api.UpgradeWorker(workerToUpgrade.WorkerKey);
+            return;
+        }
+
         if (!wallet.TrySpendCoins(cost))
         {
             RefreshUpgradeButton();

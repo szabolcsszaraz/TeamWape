@@ -7,6 +7,16 @@ public class WorkerData : MonoBehaviour
     public const int MinPerformanceLevel = 1;
     public const int MaxPerformanceLevel = 5;
 
+    [SerializeField] private string workerKey;
+    public string WorkerKey => workerKey;
+
+    public void LoadFromServer(int level)
+    {
+        if (level == performanceLevel) return;
+        performanceLevel = Mathf.Clamp(level, MinPerformanceLevel, MaxPerformanceLevel);
+        OnPerformanceLevelChanged?.Invoke(this, performanceLevel);
+    }
+
     [Header("Worker Information")]
     [SerializeField] private string workerName = "Worker";
 

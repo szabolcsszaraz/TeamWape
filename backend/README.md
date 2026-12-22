@@ -95,7 +95,11 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | --- | --- | --- |
 | `GET /api/health` | — | `status`, `service` |
 | `GET /api/health/db` | — | `status`, `database` |
-| `GET /api/player` | — | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, and conversion rates |
+| `GET /api/player` | — | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, conversion rates, workers, unlocked areas, and service boosts |
+| `POST /api/workers/upgrade` | `worker_key`, `request_id` | Raises performance by one level up to 5 for 100 Coins |
+| `POST /api/workers/transfer` | `worker_key`, destination `building_key`, `request_id` | Moves one worker to an available service building |
+| `POST /api/areas/unlock` | `area_key` (`second_island`), `request_id` | Costs 1500 Coins after wave 3 at resort level 2 or higher |
+| `POST /api/services/boost` | `building_key`, `request_id` | Once per building per day. Hotel costs 1 Gem for 10 seconds, other staffed services cost 3 Gems for 30 seconds |
 | `POST /api/player/activity` | Empty JSON object | `status` |
 | `POST /api/player/resume` | `away_seconds` as a nonnegative 32-bit integer | Player snapshot with optional `offline` summary |
 | `POST /api/waves/complete` | `wave_number`, `day_number`, `total_requests`, `successful_requests`, `performance` from 0 to 100 | `status`, wave number, awarded Coins and XP, current Coins and XP, level, and rating |
@@ -107,7 +111,9 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 | `POST /api/production/upgrade` | `building_key`, `request_id` | `status`. Fetch player state to get Coins, the production level, and its timer |
 | `POST /api/inventory/convert` | `ingredient_type` from 0 to 4, `request_id` | `status`. Fetch player state to get inventory and Resources |
 
-For a new action, generate a unique 32-character lowercase hexadecimal `request_id`. On retry, send the same ID with the same action and target. Production and conversion require the ID. Current Unity clients also send it for building actions. Wave retries use the original wave and day numbers. The server replays committed results without charging or rewarding a player again.
+Unity refreshes the player snapshot after each successful resort action. Keep serialized worker, assignment and area keys stable across scene edits. Existing saves receive one worker each at the hotel, beach bar and restaurant. Boost timers use server time. Restart resumes from the last completed wave. Guests and queues in an unfinished wave are temporary.
+
+For a new action, generate a unique 32-character lowercase hexadecimal `request_id`. On retry, send the same ID with the same action and target. Production, conversion, worker, area and boost actions require the ID. Current Unity clients also send it for building actions. Wave retries use the original wave and day numbers. The server replays committed results without charging or rewarding a player again.
 
 Errors return `{"status":"error","message":"..."}`.
 
@@ -138,4 +144,4 @@ Errors return `{"status":"error","message":"..."}`.
 | Player data is unavailable | Check that the migrations ran and `scripts/init_demo_player.php` completed. Use `docker compose exec api php scripts/init_demo_player.php` to initialize a migrated database. |
 | A migration reports a checksum mismatch | Restore the applied SQL file from Git and put changes in a new numbered migration. |
 
-Run the backend integration suite with `sh backend/tests/run.sh` from the repository root. It uses a disposable MariaDB container, PHP CLI, and temporary credentials. Set `TEAMWAPE_TEST_DB_IMAGE=mariadb:11.4` if that is the supported image already available locally.
+Run the backend integration suite with `sh backend/tests/run.sh` from the repository root. It uses a disposable MariaDB container, PHP CLI, and temporary credentials. It restarts the PHP server and opens a new player session to verify restoration and retry safety. Set `TEAMWAPE_TEST_DB_IMAGE=mariadb:11.4` if that is the supported image already available locally.

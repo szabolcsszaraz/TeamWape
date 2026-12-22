@@ -134,7 +134,7 @@ public class PlayerResourcesManager : MonoBehaviour
     {
         return isActiveAndEnabled &&
             !conversionPending &&
-            (apiClient == null || apiClient.CanSendProductionAction) &&
+            (apiClient == null || apiClient.CanSendPlayerAction) &&
             rate != null &&
             inventory != null &&
             rate.IngredientAmount > 0 &&

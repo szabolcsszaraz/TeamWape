@@ -2181,9 +2181,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f5ff0f7693599d4cb20a873045a92ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerAssignment
+  assignmentKey: bungalow_01
   maxWorkerSlots: 3
-  assignedWorkers:
-  - {fileID: 1279271587}
+  assignedWorkers: []
   testWorker: {fileID: 0}
 --- !u!114 &217569901
 MonoBehaviour:
@@ -2763,6 +2763,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f5ff0f7693599d4cb20a873045a92ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerAssignment
+  assignmentKey: restaurant_01
   maxWorkerSlots: 3
   assignedWorkers:
   - {fileID: 1875874432}
@@ -4033,6 +4034,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f5ff0f7693599d4cb20a873045a92ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerAssignment
+  assignmentKey: hotel_01
   maxWorkerSlots: 3
   assignedWorkers:
   - {fileID: 1279271587}
@@ -8078,6 +8080,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9dc0a939ddbefa043af8ed0cb9f09b87, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerData
+  workerKey: worker_02
   workerName: Worker 2
   performanceLevel: 1
 --- !u!4 &887640795
@@ -9908,6 +9911,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f0d046d9d26792049a3c2bb562a9a3be, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ResortAreaPurchase
+  areaKey: second_island
   coinsManager: {fileID: 2133705478}
   purchaseCost: 1500
   unlockedContent: {fileID: 1112461358}
@@ -11739,6 +11743,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9dc0a939ddbefa043af8ed0cb9f09b87, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerData
+  workerKey: worker_01
   workerName: Worker
   performanceLevel: 1
 --- !u!4 &1279271588
@@ -17001,9 +17006,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f5ff0f7693599d4cb20a873045a92ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerAssignment
+  assignmentKey: beach_bar_01
   maxWorkerSlots: 3
   assignedWorkers:
-  - {fileID: 1279271587}
+  - {fileID: 887640794}
   testWorker: {fileID: 0}
 --- !u!114 &1650458303
 MonoBehaviour:
@@ -18089,9 +18095,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f5ff0f7693599d4cb20a873045a92ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerAssignment
+  assignmentKey: pool_01
   maxWorkerSlots: 3
-  assignedWorkers:
-  - {fileID: 1279271587}
+  assignedWorkers: []
   testWorker: {fileID: 0}
 --- !u!114 &1750949479
 MonoBehaviour:
@@ -19465,6 +19471,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9dc0a939ddbefa043af8ed0cb9f09b87, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorkerData
+  workerKey: worker_03
   workerName: Worker 3
   performanceLevel: 1
 --- !u!4 &1875874433
