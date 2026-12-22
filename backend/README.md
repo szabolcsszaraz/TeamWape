@@ -164,3 +164,9 @@ the current server state. Retries reuse the original request ID or wave number. 
 creates a new save ID, so a fresh game does not inherit pending requests from the previous save.
 Unfinished guest queues are not checkpoints. Do not clear local application data while offline
 if requests still need to sync.
+
+Run `sh backend/tests/run.sh` for the server restart, day progression and duplicate reward tests.
+To test local recovery, set `UNITY_EDITOR` to the Unity executable and run
+`sh tests/autosave/run.sh` from the repository root. Two batch-mode Unity processes share
+a temporary project. The first records an upgrade followed by a wave. The second verifies
+order, identity isolation, original payloads and acknowledgement cleanup.
