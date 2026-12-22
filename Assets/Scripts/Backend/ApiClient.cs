@@ -234,7 +234,6 @@ public class ApiClient : MonoBehaviour
     private bool resumePending = true;
     private bool away;
     private float previousTimeScale;
-    private string scoreCheckpoint;
     private bool started;
     private bool paused;
     private bool unfocused;
@@ -585,13 +584,8 @@ public class ApiClient : MonoBehaviour
                     day.LoadFromServer(player.current_day);
             }
         }
-        string checkpoint = $"{player.save_id}.{player.current_day}.{player.last_completed_wave}";
-        if (scoreCheckpoint != checkpoint && WaveManager.Instance?.IsWaveActive != true)
-        {
-            GuestSatisfactionManager.Instance?.RestoreScore(player.save_id, player.current_day,
-                player.last_completed_wave, player.guest_satisfaction);
-            scoreCheckpoint = checkpoint;
-        }
+        GuestSatisfactionManager.Instance?.RestoreScore(player.save_id, player.current_day,
+            player.last_completed_wave, player.guest_satisfaction);
         LoadStaffing(player);
         Debug.Log("[API] Player data loaded successfully.");
     }

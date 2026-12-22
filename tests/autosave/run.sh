@@ -7,7 +7,7 @@ trap 'rm -rf "$project"' EXIT
 mkdir -p "$project/Assets" "$project/Packages" "$project/ProjectSettings"
 cp ProjectSettings/ProjectVersion.txt "$project/ProjectSettings/"
 printf '%s\n' '{"dependencies":{}}' > "$project/Packages/manifest.json"
-cp Assets/Scripts/Backend/AutosaveJournal.cs tests/autosave/AutosaveTest.cs "$project/Assets/"
+cp Assets/Scripts/Managers/GuestSatisfactionCheckpoint.cs Assets/Scripts/Backend/AutosaveJournal.cs tests/autosave/AutosaveTest.cs "$project/Assets/"
 for phase in BeforeQuit AfterRestart; do
     log="$project/$phase.log"
     if ! "$UNITY_EDITOR" -batchmode -nographics -quit -projectPath "$project" \

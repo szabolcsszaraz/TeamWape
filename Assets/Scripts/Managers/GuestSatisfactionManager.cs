@@ -36,23 +36,23 @@ public class GuestSatisfactionManager : MonoBehaviour
 
     private WaveManager waveManager;
     private bool waveCompleteReported;
-    private string scoreKey;
+    private readonly GuestSatisfactionCheckpoint checkpoint = new();
 
     // Interrupted waves have no server result. Keep their display value separate
     // from the live counters and scope it to this save, day and completed wave.
     public void RestoreScore(string saveId, int day, int completedWave, float serverScore)
     {
-        scoreKey = $"TeamWape.Satisfaction.{saveId}.{day}.{completedWave}";
-        float score = PlayerPrefs.GetFloat(scoreKey, serverScore);
-        satisfaction = float.IsFinite(score) ? Mathf.Clamp(score, 0f, 100f) : serverScore;
+        if (waveManager != null && waveManager.IsWaveActive) return;
+        if (!checkpoint.TryRestore(saveId, day, completedWave, serverScore, out float score)) return;
+        satisfaction = score;
         rating = satisfaction > 0f ? CalculateRating(satisfaction) : 0;
         OnSatisfactionChanged?.Invoke(satisfaction);
     }
 
     public void SaveInterruptedScore()
     {
-        if (scoreKey != null && waveManager != null && waveManager.IsWaveActive && servedUnits > 0)
-            PlayerPrefs.SetFloat(scoreKey, satisfaction);
+        if (waveManager != null && waveManager.IsWaveActive && servedUnits > 0)
+            checkpoint.Save(satisfaction);
     }
 
     // 0-100 %, average of every served unit this wave.
@@ -215,7 +215,7 @@ public class GuestSatisfactionManager : MonoBehaviour
 
     private void HandleWaveStarted(int waveNumber)
     {
-        if (scoreKey != null) PlayerPrefs.DeleteKey(scoreKey);
+        checkpoint.StartWave();
         servedUnits = 0;
         totalScore = 0f;
         totalWaitTime = 0f;

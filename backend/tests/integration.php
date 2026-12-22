@@ -241,7 +241,11 @@ $wave = [
     'total_requests' => 8,
     'successful_requests' => 6,
     'performance' => 60.0,
+    'guest_satisfaction' => 83.75,
 ];
+foreach ([-1, 101, '80', null] as $invalidScore) {
+    request('/api/waves/complete', 400, ['guest_satisfaction' => $invalidScore] + $wave);
+}
 request('/api/waves/complete', 401, $wave, authenticated: false);
 request('/api/waves/complete', 400, array_replace($wave, ['successful_requests' => 9]));
 request('/api/waves/complete', 400, array_replace($wave, ['performance' => 90]));
@@ -256,7 +260,9 @@ expect(request('/api/waves/complete', 200, $wave), $reward, 'Retry returns origi
 request('/api/waves/complete', 409, array_replace($wave, ['day_number' => 2]));
 request('/api/waves/complete', 409, array_replace($wave, ['wave_number' => 2]));
 
+request('/api/waves/complete', 200, ['guest_satisfaction' => 0] + $wave);
 $savedPlayer = player();
+expect($savedPlayer['guest_satisfaction'], 83.75, 'Retry cannot replace satisfaction');
 expect((int) $savedPlayer['coins'], 2537, 'Wave balance persisted once');
 expect((int) $savedPlayer['total_xp'], 80, 'Wave XP persisted once');
 expect((int) $savedPlayer['current_day'], 2, 'Restart resumes on the next day');
