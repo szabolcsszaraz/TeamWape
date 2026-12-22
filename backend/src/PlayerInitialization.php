@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ResortState.php';
 require_once __DIR__ . '/BuildingCatalog.php';
 
 final class PlayerInitialization
@@ -116,6 +117,7 @@ final class PlayerInitialization
                 ]);
             }
 
+            ResortState::initialize($db, $playerId);
             $db->commit();
 
             return $playerId;

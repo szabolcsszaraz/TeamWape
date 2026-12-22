@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ResortState.php';
 require_once __DIR__ . '/BuildingProgression.php';
 require_once __DIR__ . '/BuildingRepairProgression.php';
 require_once __DIR__ . '/BuildingCatalog.php';
@@ -100,6 +101,6 @@ final class PlayerRepository
         $player['buildings'] = $buildings;
         $player['productions'] = GardenProgression::snapshot($db, $playerId);
         $player['conversion_rates'] = InventoryProgression::conversionRates();
-        return $player;
+        return $player + ResortState::snapshot($db, $playerId);
     }
 }

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../src/ResortState.php';
 require_once __DIR__ . '/../src/Database.php';
 
 $db = Database::connect();
@@ -94,6 +95,10 @@ try {
     );
     $stmt->execute(['player_id' => $playerId]);
 
+    foreach (['player_workers', 'player_areas', 'player_service_boosts'] as $table) {
+        $db->prepare("DELETE FROM $table WHERE player_id = ?")->execute([$playerId]);
+    }
+    ResortState::initialize($db, $playerId);
     $db->commit();
 
     echo "Demo player reset successfully.\n";
