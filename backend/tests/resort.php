@@ -70,6 +70,7 @@ expect(player()['workers'][0]['performance_level'], 1, 'Other worker unaffected'
 expect(player()['unlocked_areas'], ['main_island'], 'Other island unaffected');
 $token = ApiAuthentication::issue($db, 1);
 expect(player()['save_id'], $saved['save_id'], 'Session renewal retains journal identity');
+require __DIR__ . '/conditions.php';
 passthru(escapeshellarg(PHP_BINARY) . ' scripts/reset_demo_player.php', $status);
 expect($status, 0, 'Demo reset after restart');
 expect(player()['save_id'] !== $saved['save_id'], true, 'Demo reset isolates pending saves');

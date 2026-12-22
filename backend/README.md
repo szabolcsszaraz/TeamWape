@@ -75,7 +75,11 @@ Unity's `ApiClient` sends JSON to [public/index.php](public/index.php). The entr
 | Level and total XP | Completed repairs and upgrades may grant XP. Current XP can roll over on level-up. |
 | Buildings, production, workers and areas | Paid construction can finish and batches can rotate. Staffing, worker levels and ownership remain unchanged. Timed boosts still expire at their server deadline. |
 
-Returning to the foreground resumes guest waiting time. Restarting shows the last completed
+Guest simulation stays paused until the authenticated state has loaded and the player
+dismisses the return summary. This keeps reconnection and reading time out of guest waits.
+A foreground return retains live tickets. A fresh launch derives service availability from
+repairs and staffing without inventing a queue. Boost deadlines and paid work use server time.
+ Restarting shows the last completed
 wave's satisfaction, or the last locally observed score if a wave was interrupted on this
 device. Starting a new wave clears the score. Guest queues are not replayed.
 A pending action sent before disconnecting may still complete and charge its original price.
