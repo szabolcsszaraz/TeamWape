@@ -233,7 +233,8 @@ public class ApiClient : MonoBehaviour
     private OfflineSummary pendingSummary;
     private bool resumePending = true;
     private bool away;
-    private float previousTimeScale;
+    private readonly ResortSimulationPause simulation = new();
+    private int absenceVersion;
     private bool started;
     private bool paused;
     private bool unfocused;
@@ -254,7 +255,8 @@ public class ApiClient : MonoBehaviour
     public bool IsPlayerLoaded { get; private set; }
     public bool IsWaveSaving { get; private set; }
     public bool HasPendingWave => pendingWave != null;
-    public bool CanSendPlayerAction => IsPlayerLoaded && !away && !sessionRejected && !retryPlayerLoad &&
+    public bool CanSimulate => IsPlayerLoaded && !simulation.Held;
+    public bool CanSendPlayerAction => CanSimulate && !away && !sessionRejected && !retryPlayerLoad &&
         !HasPendingWave && !playerRequestInProgress && !actionRequestInProgress;
     public int LastCompletedWave { get; private set; }
     public string ProgressStatus { get; private set; }
@@ -263,6 +265,7 @@ public class ApiClient : MonoBehaviour
 
     private void Start()
     {
+        simulation.Hold();
         started = true;
         performanceTracker = FindFirstObjectByType<ServicePerformanceTracker>();
         if (performanceTracker != null)
@@ -285,6 +288,8 @@ public class ApiClient : MonoBehaviour
     private void Update()
     {
         if (away) return;
+        if (simulation.TryResume(away, resumePending || !IsPlayerLoaded, OfflineSummaryUI.IsVisible))
+            OnProgressStatusChanged?.Invoke();
         if (IsPlayerLoaded && !resumePending && Time.unscaledTime >= nextActivity)
         {
             nextActivity = Time.unscaledTime + 30f;
@@ -336,12 +341,11 @@ public class ApiClient : MonoBehaviour
         {
             SaveExit();
             // Guest tickets use Time.time. Offline production uses server deadlines.
-            previousTimeScale = Time.timeScale;
-            Time.timeScale = 0f;
+            absenceVersion++;
+            simulation.Hold();
             away = true;
             return;
         }
-        Time.timeScale = previousTimeScale;
         away = false;
         resumePending = true;
         if (!started) return;
@@ -430,6 +434,7 @@ public class ApiClient : MonoBehaviour
 
         string error = null;
         bool retryable = false;
+        int requestVersion = absenceVersion;
         bool resuming = resumePending;
         bool restore = false;
         using (UnityWebRequest request = PlayerRequest(resuming))
@@ -448,7 +453,7 @@ public class ApiClient : MonoBehaviour
                             journal = new AutosaveJournal(result.player.save_id);
                             restore = !IsPlayerLoaded && journal.TryRead(out _, out _);
                             if (!restore) ApplyPlayer(result.player);
-                            if (resuming && !away)
+                            if (resuming && !away && requestVersion == absenceVersion)
                             {
                                 resumePending = false;
                                 PlayerPrefs.DeleteKey(exitKey);
@@ -569,8 +574,6 @@ public class ApiClient : MonoBehaviour
         {
             WaveManager.Instance?.LoadFromServer(LastCompletedWave);
             DayStateManager.Instance?.LoadFromServer(player.current_day);
-            IsPlayerLoaded = true;
-            SetProgressStatus(null);
         }
         else
         {
@@ -587,6 +590,11 @@ public class ApiClient : MonoBehaviour
         GuestSatisfactionManager.Instance?.RestoreScore(player.save_id, player.current_day,
             player.last_completed_wave, player.guest_satisfaction);
         LoadStaffing(player);
+        if (!IsPlayerLoaded)
+        {
+            IsPlayerLoaded = true;
+            SetProgressStatus(null);
+        }
         Debug.Log("[API] Player data loaded successfully.");
     }
 
@@ -617,7 +625,7 @@ public class ApiClient : MonoBehaviour
 
             var boost = Array.Find(player.service_boosts, b => b.building_key == building.AssignmentKey);
             if (building.TryGetComponent(out ServiceBuilding service))
-                service.LoadBoostFromServer(boost?.used_day ?? -1, boost?.remaining_seconds ?? 0f);
+                service.RestoreServiceState(boost?.used_day ?? -1, boost?.remaining_seconds ?? 0f);
         }
     }
 
@@ -735,7 +743,7 @@ public class ApiClient : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (away) Time.timeScale = previousTimeScale;
+        simulation.Release();
         if (performanceTracker != null)
             performanceTracker.OnWaveResultStored -= QueueWave;
     }

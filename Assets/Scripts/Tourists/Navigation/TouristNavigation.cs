@@ -77,6 +77,7 @@ public class TouristNavigation : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
         if (state != TouristNavigationState.Walking || !IsOnNavMesh)
         {
             return;

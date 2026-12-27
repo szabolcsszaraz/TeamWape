@@ -4,11 +4,64 @@ declare(strict_types=1);
 
 final class OfflineProtection
 {
+    // Read without starting batches or completing timers. The player lock is held.
+    public static function conditions(PDO $db, int $playerId): array
+    {
+        $buildings = $db->prepare('SELECT building_key, current_level, repair_status, repair_ends_at, upgrade_ends_at
+            FROM player_buildings WHERE player_id = ? ORDER BY building_key');
+        $buildings->execute([$playerId]);
+        $production = $db->prepare('SELECT garden_key, current_level FROM garden_productions WHERE player_id = ?');
+        $production->execute([$playerId]);
+        return ResortState::snapshot($db, $playerId) + [
+            'buildings' => $buildings->fetchAll(),
+            'production_levels' => $production->fetchAll(PDO::FETCH_KEY_PAIR),
+        ];
+    }
+
+    private static function verifyConditions(array $before, array $after, int $repairs, int $upgrades): void
+    {
+        // Remaining time changes naturally. The original expiry and daily usage must not.
+        foreach (['building_key', 'used_day', 'ends_at'] as $field) {
+            if (array_column($before['service_boosts'], $field) !== array_column($after['service_boosts'], $field)) {
+                throw new RuntimeException('Unexpected offline service boost change');
+            }
+        }
+        $levels = array_column($after['productions'], 'current_level', 'building_key');
+        foreach ($before['production_levels'] as $key => $level) {
+            if (($levels[$key] ?? null) !== $level) throw new RuntimeException('Production level changed offline');
+        }
+
+        $current = array_column($after['buildings'], null, 'building_key');
+        if (count($current) !== count($before['buildings'])) throw new RuntimeException('Building count changed offline');
+        foreach ($before['buildings'] as $original) {
+            $building = $current[$original['building_key']] ?? null;
+            if (!$building) throw new RuntimeException('Missing building on return');
+
+            // Only already scheduled work can change a building during resume.
+            if ($original['repair_status'] === 'in_progress' && $original['repair_ends_at'] !== null &&
+                $building['repair_status'] === 'completed') {
+                $original['repair_status'] = 'completed';
+                $original['repair_ends_at'] = null;
+                --$repairs;
+            }
+            if ($original['upgrade_ends_at'] !== null && $building['upgrade_ends_at'] === null) {
+                ++$original['current_level'];
+                $original['upgrade_ends_at'] = null;
+                --$upgrades;
+            }
+            foreach ($original as $field => $value) {
+                if ($building[$field] !== $value) throw new RuntimeException("Unexpected offline building change to $field");
+            }
+        }
+        if ($repairs !== 0 || $upgrades !== 0) throw new RuntimeException('Offline completion count mismatch');
+    }
+
     // Called before committing a resume. Reject the entire transaction if a timer
     // or production calculation changed anything outside its reward budget.
     public static function verify(array $before, array $after, array $limits, int $repairs, int $upgrades): void
     {
-        foreach (['save_id', 'gems', 'resources', 'current_day', 'last_completed_wave',
+        self::verifyConditions($before, $after, $repairs, $upgrades);
+        foreach (['workers', 'unlocked_areas', 'save_id', 'gems', 'resources', 'current_day', 'last_completed_wave',
                   'resort_rating', 'guest_satisfaction'] as $field) {
             if ($before[$field] !== $after[$field]) {
                 throw new RuntimeException("Unexpected offline change to $field");

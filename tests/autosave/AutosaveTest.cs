@@ -51,6 +51,31 @@ public static class AutosaveTest
         score.StartWave();
         Check(new GuestSatisfactionCheckpoint().TryRestore(Save, 4, 3, 80f, out value) && value == 80f,
             "New wave retained the interrupted score");
+        Check(ServiceCondition.Evaluate(false, false, 5, 3) == ServiceLoadState.Inactive, "Ruins accepted guests");
+        Check(ServiceCondition.Evaluate(true, true, 5, 3) == ServiceLoadState.Inactive, "Unstaffed service opened");
+        Check(ServiceCondition.Evaluate(true, false, 0, 3) == ServiceLoadState.Normal, "Phantom overload on restart");
+        Check(ServiceCondition.Evaluate(true, false, 4, 3) == ServiceLoadState.Overloaded, "Lost existing queue");
+        var pause = new ResortSimulationPause();
+        float speed = Time.timeScale;
+        try
+        {
+            Time.timeScale = 0.5f;
+            pause.Hold();
+            pause.Hold();
+            Check(!pause.TryResume(true, false, false), "Resumed in background");
+            Check(!pause.TryResume(false, true, false), "Resumed before snapshot");
+            Check(!pause.TryResume(false, false, true), "Resumed behind summary");
+            Check(Time.timeScale == 0f, "Guest wait clock running");
+            Check(pause.TryResume(false, false, false) && Time.timeScale == 0.5f, "Failed to restore speed");
+            Time.timeScale = 0f;
+            pause.Hold();
+            pause.Release();
+            Check(Time.timeScale == 0f, "Overrode another pause");
+        }
+        finally
+        {
+            Time.timeScale = speed;
+        }
         Debug.Log("AfterRestart passed");
     }
 }

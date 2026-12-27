@@ -7,6 +7,7 @@ using UnityEngine.UI;
 public static class OfflineSummaryUI
 {
     private static GameObject overlay;
+    public static bool IsVisible => overlay != null;
 
     public static void Show(OfflineSummary summary)
     {
