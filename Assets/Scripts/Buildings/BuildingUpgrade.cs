@@ -11,6 +11,9 @@ public class BuildingUpgrade : MonoBehaviour
         [Tooltip("Model shown at this level.")]
         public GameObject version;
 
+        [Tooltip("Extra scenery visible from this level onward while repaired.")]
+        public GameObject additions;
+
         [Min(0)] public int cost;
         [Min(0)] public int xpReward;
 
@@ -188,6 +191,10 @@ public class BuildingUpgrade : MonoBehaviour
         isUpgrading = false;
         upgradeRemainingTime = 0f;
         upgradeTotalDuration = 0f;
+
+        // Furniture is visible for scene editing. Hide it until the level is applied.
+        foreach (var level in levels)
+            if (level.additions != null) level.additions.SetActive(false);
 
         hasServerState = false;
         upgradeRequestPending = false;
@@ -575,11 +582,9 @@ public class BuildingUpgrade : MonoBehaviour
                 Time.unscaledTime + ServerRefreshInterval;
         }
 
+        ApplyVersion();
         if (buildingRepair == null || buildingRepair.IsRepaired)
-        {
-            ApplyVersion();
             ApplyLevelStats();
-        }
 
         if (currentLevel != previousLevel)
         {
@@ -611,12 +616,21 @@ public class BuildingUpgrade : MonoBehaviour
 
     private void ApplyVersion()
     {
+        // Stat-only levels keep the latest available model.
+        int unlocked = buildingRepair != null && !buildingRepair.IsRepaired ? -1 : currentLevel - 1;
+        int visible = unlocked;
+        while (visible >= 0 && levels[visible].version == null)
+            visible--;
+
         for (int i = 0; i < levels.Count; i++)
         {
+            if (levels[i].additions != null)
+                levels[i].additions.SetActive(i <= unlocked);
+
             if (levels[i].version != null)
             {
                 levels[i].version.SetActive(
-                    i == currentLevel - 1
+                    i == visible
                 );
             }
         }

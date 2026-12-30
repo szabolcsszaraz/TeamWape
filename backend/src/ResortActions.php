@@ -65,11 +65,11 @@ final class ResortActions
 
     private static function staffing(PDO $db, int $id, string $building): int
     {
-        if (in_array($building, ['hotel_01', 'pool_01', 'bungalow_01'], true)) {
+        if (in_array($building, ['hotel_01', 'pool_01', 'bungalow_01', 'beach_bar_01', 'restaurant_01'], true)) {
             $stmt = $db->prepare('SELECT repair_status FROM player_buildings WHERE player_id = ? AND building_key = ?');
             $stmt->execute([$id, $building]);
             if ($stmt->fetchColumn() !== 'completed') throw new DomainException('Building requires repair');
-        } elseif (!in_array($building, ['beach_bar_01', 'restaurant_01'], true)) {
+        } else {
             throw new InvalidArgumentException();
         }
         $stmt = $db->prepare('SELECT COUNT(*) FROM player_workers WHERE player_id = ? AND building_key = ?');

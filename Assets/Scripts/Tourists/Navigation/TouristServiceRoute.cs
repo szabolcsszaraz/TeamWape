@@ -43,6 +43,7 @@ public class TouristServiceRoute : MonoBehaviour
     private GuestNeedType pendingNeed;
 
     private GuestServiceTicket currentTicket;
+    private TouristSeat seat;
 
     public ServiceNavigationTarget CurrentTarget => currentTarget;
     public IReadOnlyList<GuestNeedType> RemainingNeeds => remainingNeeds;
@@ -72,6 +73,7 @@ public class TouristServiceRoute : MonoBehaviour
 
     private void OnDisable()
     {
+        ReleaseSeat();
         navigation.OnDestinationReached -= HandleDestinationReached;
         navigation.OnDestinationUnreachable -= HandleDestinationUnreachable;
     }
@@ -176,15 +178,24 @@ public class TouristServiceRoute : MonoBehaviour
 
     private void FinishRoute()
     {
-        if (leaveAtEnd && navigation.MoveTo(spawnPosition))
+        if (!leaveAtEnd)
         {
-            isLeaving = true;
-
-            Debug.Log($"{name}: all needs done, leaving the resort.", this);
+            CompleteRoute();
             return;
         }
 
-        CompleteRoute();
+        isLeaving = true;
+        if (!navigation.MoveTo(spawnPosition))
+            StartCoroutine(RetryDeparture());
+    }
+
+    private IEnumerator RetryDeparture()
+    {
+        while (isLeaving && !routeCompleted)
+        {
+            yield return new WaitForSeconds(1f);
+            if (navigation.MoveTo(spawnPosition)) yield break;
+        }
     }
 
     private void HandleDestinationReached(TouristNavigation nav)
@@ -212,8 +223,7 @@ public class TouristServiceRoute : MonoBehaviour
     {
         if (isLeaving)
         {
-            CompleteRoute();
-            Destroy(gameObject);
+            StartCoroutine(RetryDeparture());
             return;
         }
 
@@ -258,9 +268,27 @@ public class TouristServiceRoute : MonoBehaviour
         else
         {
             float waitedForSeat = 0f;
+            float nextSeatCheck = 0f;
 
             while (Time.timeScale == 0f || !currentTicket.IsFinished)
             {
+                if (seat != null && !seat.isActiveAndEnabled)
+                {
+                    ReleaseSeat();
+                    navigation.EnterBuilding();
+                }
+                if (currentTicket.IsInService && seat == null && Time.time >= nextSeatCheck)
+                {
+                    nextSeatCheck = Time.time + .5f;
+                    foreach (var candidate in target.GetComponentsInChildren<TouristSeat>())
+                    {
+                        if (!candidate.TryReserve(navigation)) continue;
+                        seat = candidate;
+                        navigation.ShowAtSeat(seat.transform);
+                        break;
+                    }
+                }
+
                 if (Time.timeScale > 0f && !currentTicket.IsInService)
                 {
                     waitedForSeat += Time.deltaTime;
@@ -311,8 +339,15 @@ public class TouristServiceRoute : MonoBehaviour
         OnBuildingEntered?.Invoke(this, target);
     }
 
+    private void ReleaseSeat()
+    {
+        if (seat != null) seat.Release(navigation);
+        seat = null;
+    }
+
     private void ExitBuilding(ServiceNavigationTarget target)
     {
+        ReleaseSeat();
         target.RemoveVisitor(this);
         navigation.ExitBuilding(target.InteractionPosition);
         isInsideBuilding = false;

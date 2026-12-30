@@ -139,7 +139,64 @@ public class BuildingSelectionUI : MonoBehaviour
 
         EventSystem.current.RaycastAll(pointerData, results);
 
-        return results.Count > 0;
+        foreach (var result in results)
+        {
+            if (!(result.module is UnityEngine.UI.GraphicRaycaster)) continue;
+            // World-space status labels should not shield the building below.
+            var canvas = result.gameObject.GetComponentInParent<Canvas>();
+            if (canvas != null && canvas.rootCanvas.renderMode == RenderMode.WorldSpace &&
+                ExecuteEvents.GetEventHandler<IPointerClickHandler>(result.gameObject) == null)
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsBuilding(Transform target)
+    {
+        return target.GetComponentInParent<BuildingRepair>() != null ||
+               target.GetComponentInParent<GardenProduction>() != null ||
+               target.GetComponentInParent<WorkerAssignment>() != null ||
+               target.GetComponentInParent<BuildingUpgrade>() != null;
+    }
+
+    private Transform FindBuilding(Ray ray)
+    {
+        Transform nearest = null;
+        float limit = maxRayDistance;
+        foreach (var hit in Physics.RaycastAll(ray, maxRayDistance, buildingRaycastMask))
+        {
+            if (hit.distance >= limit) continue;
+            if (hit.collider is TerrainCollider)
+            {
+                limit = hit.distance;
+                nearest = null;
+            }
+            else if (IsBuilding(hit.collider.transform))
+            {
+                nearest = hit.collider.transform;
+                limit = hit.distance;
+            }
+        }
+
+        // Roofs and upgraded models can extend beyond the original collider.
+        // Test in model space so rotated buildings keep a tight selection area.
+        foreach (var renderer in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if (!renderer.enabled || (buildingRaycastMask.value & (1 << renderer.gameObject.layer)) == 0 ||
+                !renderer.bounds.IntersectRay(ray, out float entry) || entry >= limit)
+                continue;
+            var model = renderer.transform;
+            if (!IsBuilding(model)) continue;
+            var inverse = model.worldToLocalMatrix;
+            var localRay = new Ray(inverse.MultiplyPoint3x4(ray.origin), inverse.MultiplyVector(ray.direction));
+            if (!renderer.localBounds.IntersectRay(localRay, out float distance)) continue;
+            float depth = Vector3.Distance(ray.origin, model.TransformPoint(localRay.GetPoint(distance)));
+            if (depth >= limit) continue;
+            limit = depth;
+            nearest = model;
+        }
+        return nearest;
     }
 
     private void SelectBuildingAt(Vector2 position)
@@ -151,15 +208,12 @@ public class BuildingSelectionUI : MonoBehaviour
 
         Ray ray = worldCamera.ScreenPointToRay(position);
 
-        if (Physics.Raycast(
-            ray,
-            out RaycastHit hit,
-            maxRayDistance,
-            buildingRaycastMask))
+        Transform target = FindBuilding(ray);
+        if (target != null)
         {
             // Ruined buildings open the panel in repair mode.
             BuildingRepair repair =
-                hit.collider.GetComponentInParent<BuildingRepair>();
+                target.GetComponentInParent<BuildingRepair>();
 
             if (repair != null && !repair.IsRepaired)
             {
@@ -168,7 +222,7 @@ public class BuildingSelectionUI : MonoBehaviour
             }
 
             GardenProduction production =
-                hit.collider.GetComponentInParent<GardenProduction>();
+                target.GetComponentInParent<GardenProduction>();
 
             if (production != null && productionBuildingPanel != null)
             {
@@ -181,11 +235,19 @@ public class BuildingSelectionUI : MonoBehaviour
             }
 
             WorkerAssignment building =
-                hit.collider.GetComponentInParent<WorkerAssignment>();
+                target.GetComponentInParent<WorkerAssignment>();
 
             if (building != null)
             {
                 SelectBuilding(building);
+                return;
+            }
+
+            var upgrade = target.GetComponentInParent<BuildingUpgrade>();
+            if (upgrade != null && selectedWorker == null)
+            {
+                ShowBuildingPanel(null);
+                buildingWorkersUI?.SetUpgradeOnly(upgrade);
                 return;
             }
         }

@@ -57,6 +57,7 @@ public class WaveServedGuestsTracker : MonoBehaviour
     {
         ServiceBuilding[] buildings =
             FindObjectsByType<ServiceBuilding>(
+                FindObjectsInactive.Include,
                 FindObjectsSortMode.None
             );
 

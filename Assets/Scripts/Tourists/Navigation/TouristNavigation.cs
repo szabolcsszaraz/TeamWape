@@ -1,5 +1,6 @@
 
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -29,12 +30,8 @@ public class TouristNavigation : MonoBehaviour
              "walking, the destination counts as unreachable.")]
     [SerializeField, Min(0.5f)] private float stuckTimeout = 4f;
 
-    [Tooltip("Speed below which the tourist counts as not moving.")]
-    [SerializeField, Min(0f)] private float stuckSpeedThreshold = 0.05f;
-
-    [Tooltip("When stuck this close to the target (e.g. crowd at the " +
-             "door), the tourist counts as arrived instead.")]
-    [SerializeField, Min(0f)] private float crowdArriveDistance = 1.5f;
+    [Tooltip("Minimum progress in metres before resetting the stuck timer.")]
+    [SerializeField, Min(0f)] private float progressThreshold = 0.05f;
 
     [Header("Debug")]
     [SerializeField]
@@ -50,6 +47,11 @@ public class TouristNavigation : MonoBehaviour
     private Renderer[] renderers;
     private Collider[] colliders;
     private float stuckTimer;
+    private float bestDistance;
+    private ObstacleAvoidanceType normalAvoidance;
+    private float resumeAvoidanceAt;
+    private readonly List<Vector3> waypoints = new();
+    private int nextWaypoint;
 
     public TouristNavigationState State => state;
     public Vector3 CurrentDestination => currentDestination;
@@ -65,6 +67,9 @@ public class TouristNavigation : MonoBehaviour
         renderers = GetComponentsInChildren<Renderer>(true);
         colliders = GetComponentsInChildren<Collider>(true);
 
+        normalAvoidance = agent.obstacleAvoidanceType;
+        // Give oncoming guests distinct right of way at junctions.
+        agent.avoidancePriority = 35 + Mathf.Abs(GetEntityId().GetHashCode() % 30);
         agent.speed = walkSpeed;
         agent.stoppingDistance = arriveDistance * 0.5f;
         agent.autoBraking = true;
@@ -88,45 +93,43 @@ public class TouristNavigation : MonoBehaviour
             return;
         }
 
-        if (agent.remainingDistance <= arriveDistance)
+        if (Time.time >= resumeAvoidanceAt && agent.obstacleAvoidanceType != normalAvoidance)
+            agent.obstacleAvoidanceType = normalAvoidance;
+
+        bool atJunction = nextWaypoint < waypoints.Count;
+        Vector3 target = atJunction ? waypoints[nextWaypoint] : currentDestination;
+        // The capsule pivot sits above the NavMesh by its scaled base offset.
+        // Compare ground positions, keeping the final radius tight at the dock.
+        Vector3 delta = agent.nextPosition - target;
+        float distance = new Vector2(delta.x, delta.z).magnitude;
+        // remainingDistance can briefly be zero after a repath or a lost path.
+        float radius = atJunction ? 0.48f : arriveDistance;
+        if (distance <= radius &&
+            agent.pathStatus == NavMeshPathStatus.PathComplete &&
+            agent.remainingDistance <= radius)
         {
-            Arrive();
+            if (!atJunction) Arrive();
+            else
+            {
+                nextWaypoint++;
+                if (!AdvanceRoute()) FailDestination("final approach is blocked");
+            }
             return;
         }
 
-        UpdateStuckCheck();
-    }
-
-    private void UpdateStuckCheck()
-    {
-        bool isMoving = agent.velocity.sqrMagnitude >
-                        stuckSpeedThreshold * stuckSpeedThreshold;
-
-        // A path that became partial/invalid can never be finished.
-        bool pathBroken = agent.pathStatus != NavMeshPathStatus.PathComplete;
-
-        if (isMoving && !pathBroken)
+        // Measure progress toward this leg, including agents circling a corner.
+        if (distance < bestDistance - progressThreshold)
         {
+            bestDistance = distance;
             stuckTimer = 0f;
-            return;
         }
-
-        stuckTimer += Time.deltaTime;
-
-        if (stuckTimer < stuckTimeout)
+        else if ((stuckTimer += Time.deltaTime) >= stuckTimeout)
         {
-            return;
+            // Briefly relax local avoidance to clear a crowd, retaining NavMesh limits.
+            agent.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance;
+            resumeAvoidanceAt = Time.time + 0.8f;
+            if (!AdvanceRoute()) FailDestination("path is blocked");
         }
-
-        // Blocked by other tourists right next to the entrance:
-        // close enough, count it as arrived.
-        if (!pathBroken && agent.remainingDistance <= crowdArriveDistance)
-        {
-            Arrive();
-            return;
-        }
-
-        FailDestination(pathBroken ? "path is broken" : "tourist is stuck");
     }
 
     // Snaps the tourist onto the nearest NavMesh point, so a spawn
@@ -196,14 +199,41 @@ public class TouristNavigation : MonoBehaviour
             return false;
         }
 
-        agent.SetPath(path);
-
         currentDestination = hit.position;
+        waypoints.Clear();
+        nextWaypoint = 0;
+        if (gameObject.scene.name == "SampleScene")
+            IslandWalkways.Build(agent.nextPosition, currentDestination, agent.areaMask, waypoints);
+
+        if (!AdvanceRoute()) return false;
         agent.isStopped = false;
         stuckTimer = 0f;
         state = TouristNavigationState.Walking;
 
         return true;
+    }
+
+    // Keep walking through junctions. Only the final leg can trigger arrival.
+    private bool AdvanceRoute()
+    {
+        stuckTimer = 0f;
+        bestDistance = float.PositiveInfinity;
+        var path = new NavMeshPath();
+        while (nextWaypoint < waypoints.Count)
+        {
+            Vector3 point = waypoints[nextWaypoint];
+            if (agent.CalculatePath(point, path) &&
+                path.status == NavMeshPathStatus.PathComplete && agent.SetPath(path))
+            {
+                agent.autoBraking = false;
+                return true;
+            }
+            nextWaypoint++;
+        }
+
+        agent.autoBraking = true;
+        return agent.CalculatePath(currentDestination, path) &&
+               path.status == NavMeshPathStatus.PathComplete && agent.SetPath(path);
     }
 
     public bool CanReach(Vector3 destination)
@@ -247,6 +277,15 @@ public class TouristNavigation : MonoBehaviour
         state = TouristNavigationState.InsideBuilding;
     }
 
+    // Keep the queue visitor off the NavMesh and non-blocking while seated.
+    public void ShowAtSeat(Transform seat)
+    {
+        transform.SetPositionAndRotation(seat.position, seat.rotation);
+        GetComponent<TouristPose>()?.SetSeated(true);
+        IsVisible = true;
+        foreach (var renderer in renderers) renderer.enabled = true;
+    }
+
     // Shows the tourist again at the given position (usually the
     // building's interaction point).
     public void ExitBuilding(Vector3 position)
@@ -264,6 +303,7 @@ public class TouristNavigation : MonoBehaviour
 
         agent.enabled = true;
         agent.Warp(position);
+        GetComponent<TouristPose>()?.SetSeated(false);
 
         SetVisible(true);
 

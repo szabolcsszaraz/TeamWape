@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/BuildingCatalog.php';
+require_once __DIR__ . '/GardenProgression.php';
 require_once __DIR__ . '/PlayerTransaction.php';
 require_once __DIR__ . '/ResortProgression.php';
 
@@ -35,6 +36,15 @@ final class BuildingProgression
             $balance = (int) $player['coins'] - $rules['cost'];
             $stmt = $db->prepare('UPDATE players SET coins = :balance WHERE id = :id');
             $stmt->execute(['balance' => $balance, 'id' => $playerId]);
+
+            if (GardenProgression::supports($buildingKey)) {
+                GardenProgression::applyUpgrade($db, $playerId, $buildingKey, $currentLevel);
+                self::finishBuilding($db, (int) $building['id']);
+                return [
+                    'status' => 'ok', 'building_key' => $buildingKey, 'coins_remaining' => $balance,
+                    'current_level' => $targetLevel, 'target_level' => $targetLevel, 'duration_seconds' => 0,
+                ];
+            }
 
             $stmt = $db->prepare(
                 'UPDATE player_buildings

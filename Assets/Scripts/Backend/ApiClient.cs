@@ -564,7 +564,7 @@ public class ApiClient : MonoBehaviour
 
         foreach (var area in FindObjectsByType<ResortAreaPurchase>(FindObjectsSortMode.None))
             area.LoadFromServer(player.unlocked_areas);
-        LoadBuildings(player.buildings);
+        LoadBuildings(player.buildings, player.productions);
         LoadProduction(player.productions);
         PlayerResourcesManager resources = FindFirstObjectByType<PlayerResourcesManager>();
         resources?.LoadConversionRates(player.conversion_rates);
@@ -748,7 +748,7 @@ public class ApiClient : MonoBehaviour
             performanceTracker.OnWaveResultStored -= QueueWave;
     }
 
-    private void LoadBuildings(PlayerBuildingData[] serverBuildings)
+    private void LoadBuildings(PlayerBuildingData[] serverBuildings, ProductionData[] productions)
     {
         if (serverBuildings == null) return;
         var upgrades = new Dictionary<string, BuildingUpgrade>(StringComparer.Ordinal);
@@ -763,7 +763,7 @@ public class ApiClient : MonoBehaviour
         var repairs = new Dictionary<string, BuildingRepair>(StringComparer.Ordinal);
 
         foreach (BuildingRepair building in
-            FindObjectsByType<BuildingRepair>(FindObjectsSortMode.None))
+            FindObjectsByType<BuildingRepair>(FindObjectsInactive.Include, FindObjectsSortMode.None))
         {
             string key = building.BuildingKey;
 
@@ -796,10 +796,18 @@ public class ApiClient : MonoBehaviour
             if (state == null || string.IsNullOrWhiteSpace(state.building_key)) continue;
             // Apply repair FIRST, so upgrade visuals can use its repaired state.
             if (repairs.TryGetValue(state.building_key, out BuildingRepair repair))
+            {
+                // Locked island buildings have not run Awake yet. The unlock
+                // response activates the area before reloading building state.
+                if (!repair.gameObject.activeInHierarchy) continue;
                 repair.LoadFromServer(state);
+            }
             if (upgrades.TryGetValue(state.building_key, out BuildingUpgrade upgrade))
                 upgrade.LoadFromServer(state);
-            if (!repairs.ContainsKey(state.building_key) && !upgrades.ContainsKey(state.building_key))
+            // Production buildings are applied separately by LoadProduction.
+            if (!repairs.ContainsKey(state.building_key) && !upgrades.ContainsKey(state.building_key) &&
+                !Array.Exists(productions ?? Array.Empty<ProductionData>(),
+                    item => item != null && item.building_key == state.building_key))
                 Debug.LogWarning("[API] Building not found in scene: " + state.building_key);
         }
     }

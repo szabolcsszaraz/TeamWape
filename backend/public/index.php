@@ -178,7 +178,9 @@ try {
         '/api/buildings/repair' => BuildingRepairProgression::startRepair($db, $playerId, $key),
         '/api/buildings/skip-repair' => BuildingRepairProgression::skipRepairWithGems($db, $playerId, $key),
         '/api/production/collect' => GardenProgression::collect($db, $playerId, $key),
-        '/api/production/upgrade' => GardenProgression::upgrade($db, $playerId, $key),
+        '/api/production/upgrade' => GardenProgression::supports($key)
+            ? ['status' => BuildingProgression::startUpgrade($db, $playerId, $key)['status']]
+            : throw new InvalidArgumentException('Unknown production building'),
         '/api/inventory/convert' => InventoryProgression::convert($db, $playerId, $ingredient),
     };
     $result = $requestId === null

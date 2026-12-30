@@ -99,6 +99,9 @@ if ($restarted) {
 passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStatus);
 expect($initStatus, 0, 'Fresh demo initialization succeeds');
 expect(PlayerInitialization::create($db), 2, 'Explicit demo ID preserves automatic IDs');
+// The following upgrade tests start after the free starter repairs.
+$db->exec("UPDATE player_buildings SET repair_status='completed'
+           WHERE player_id IN (1,2) AND building_key IN ('hotel_01','restaurant_01','beach_bar_01')");
 $first = ApiAuthentication::issue($db, 1);
 $token = ApiAuthentication::issue($db, 2);
 expect((int) player()['id'], 2, 'Second player receives own snapshot');
@@ -170,7 +173,7 @@ $db->exec("UPDATE player_buildings SET upgrade_ends_at = UTC_TIMESTAMP(6) WHERE 
 request('/api/buildings/skip-upgrade', 409, $hotel);
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Expired upgrade increments level');
 expect(building(player(), 'hotel_01')['current_level'], 2, 'Repeated reads do not increment level');
-expect(building(player(), 'hotel_01')['next_upgrade_rules'], null, 'Max-level building has no next upgrade');
+expect(building(player(), 'hotel_01')['next_upgrade_rules']['cost'], 1800, 'Hotel level 3 is available');
 expect((int) player()['total_xp'], 600, 'Expired upgrade grants XP once');
 expect((int) player()['gems'], 10, 'Expired upgrade does not charge Gems');
 expect(request('/api/buildings/upgrade', 200, $upgradeRequest), $upgradeReceipt, 'Completed action receipt remains replayable');
@@ -348,6 +351,7 @@ passthru(escapeshellarg(PHP_BINARY) . ' scripts/init_demo_player.php', $initStat
 expect($initStatus, 0, 'Demo initialization can run twice');
 expect((int) player()['resources'], 155, 'Repeated initialization preserves progress');
 
+require __DIR__ . '/catalog.php';
 require __DIR__ . "/offline.php";
 require __DIR__ . '/resort.php';
 echo "Backend integration tests passed.\n";

@@ -23,6 +23,7 @@ public class BuildingCapacityWarningUI : MonoBehaviour
         // Find service buildings in the scene.
         ServiceBuilding[] foundBuildings =
             FindObjectsByType<ServiceBuilding>(
+                FindObjectsInactive.Include,
                 FindObjectsSortMode.None
             );
 
@@ -69,7 +70,7 @@ public class BuildingCapacityWarningUI : MonoBehaviour
 
         foreach (ServiceBuilding building in buildings)
         {
-            if (building == null)
+            if (building == null || !building.isActiveAndEnabled)
                 continue;
 
             // The building cannot serve guests because

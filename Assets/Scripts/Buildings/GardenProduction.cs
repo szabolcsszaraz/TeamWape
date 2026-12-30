@@ -8,6 +8,35 @@ public class GardenProduction : MonoBehaviour
     [SerializeField] private GardenProductionConfig configuration;
     [SerializeField] private string buildingKey;
 
+    [Serializable]
+    private struct HarvestDisplay
+    {
+        public IngredientType ingredient;
+        public GameObject group;
+    }
+
+    [SerializeField] private HarvestDisplay[] harvestDisplays = Array.Empty<HarvestDisplay>();
+
+    private void LateUpdate()
+    {
+        SetHarvestDisplay(CanCollect ? CurrentRecipe.Ingredient : null);
+    }
+
+    private void OnDisable()
+    {
+        SetHarvestDisplay(null);
+    }
+
+    private void SetHarvestDisplay(IngredientType? ready)
+    {
+        foreach (var display in harvestDisplays)
+        {
+            bool visible = display.ingredient == ready;
+            if (display.group != null && display.group.activeSelf != visible)
+                display.group.SetActive(visible);
+        }
+    }
+
     [Header("Runtime State")]
     [SerializeField] private int currentLevel = 1;
 
