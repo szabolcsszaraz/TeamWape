@@ -109,9 +109,9 @@ Requests use the base URL `http://127.0.0.1:8080`. Health checks are public. Gam
 
 | Method and path | Request fields | Success response |
 | --- | --- | --- |
-| `GET /api/health` | — | `status`, `service` |
-| `GET /api/health/db` | — | `status`, `database` |
-| `GET /api/player` | — | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, conversion rates, workers, unlocked areas, and service boosts |
+| `GET /api/health` | â€” | `status`, `service` |
+| `GET /api/health/db` | â€” | `status`, `database` |
+| `GET /api/player` | â€” | `status`, `player` with balances, XP, rating, day, last completed wave, inventory, buildings, production, conversion rates, workers, unlocked areas, and service boosts |
 | `POST /api/workers/upgrade` | `worker_key`, `request_id` | Raises performance by one level up to 5 for 100 Coins |
 | `POST /api/workers/transfer` | `worker_key`, destination `building_key`, `request_id` | Moves one worker to an available service building |
 | `POST /api/areas/unlock` | `area_key` (`second_island`), `request_id` | Costs 1500 Coins after wave 3 at resort level 2 or higher |
@@ -143,6 +143,12 @@ Errors return `{"status":"error","message":"..."}`.
 | 409 | Action conflicts with current state, a requirement, or the request ID |
 | 413 / 415 | Request exceeds the body limit or has the wrong content type |
 | 500 / 503 | API or database error |
+
+## Building catalog
+
+[Migration 018](database/migrations/018_complete_building_catalog.sql) adds the restaurant, beach bar, dock, garden and animal building to the existing hotel, pool and bungalow. It fills missing player rows and carries over existing production levels. New players start with the pool and bungalow in ruins, gated by waves 3 and 6 respectively. Migration 019 starts the hotel, beach bar and restaurant in ruins on new or reset saves. These repairs cost zero coins and take five seconds from migration 020 onward. Existing repairs and upgrades are preserved. The dock, garden and animal building start repaired.
+
+The hotel has five levels. The other seven buildings have three each. The garden and animal building use the same catalog costs through both upgrade endpoints. Their upgrades take effect immediately, preserve the current batch's progress and grant no XP. The remaining upgrades use server timers. See [catalog tests](tests/catalog.php) for progression and save migration checks.
 
 ## Add a building or migration
 

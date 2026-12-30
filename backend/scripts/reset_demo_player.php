@@ -21,12 +21,13 @@ try {
     $stmt = $db->prepare(
         'UPDATE players
          SET coins = 2500,
-             gems = 1000,
+             gems = :gems,
              resources = 150
          WHERE id = :player_id'
     );
 
     $stmt->execute([
+        'gems' => in_array('--fresh', $argv, true) ? 0 : 1000,
         'player_id' => $playerId
     ]);
 

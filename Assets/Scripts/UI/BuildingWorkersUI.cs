@@ -346,6 +346,14 @@ public class BuildingWorkersUI : MonoBehaviour
     // REPAIR / UPGRADE ACTIONS
     // --------------------------------------------------
 
+    public void SetUpgradeOnly(BuildingUpgrade upgrade)
+    {
+        SetBuilding(null);
+        buildingUpgrade = upgrade;
+        if (isActiveAndEnabled) SubscribeToUpgradeEvents();
+        RefreshUI();
+    }
+
     public void SetRuinedBuilding(BuildingRepair repair)
     {
         CloseSkipConfirmation();
@@ -873,7 +881,11 @@ public class BuildingWorkersUI : MonoBehaviour
 
         // The repair event fires after OnRepaired, so models are ready.
         CloseSkipConfirmation();
-        SetBuilding(repair.RepairedWorkerAssignment);
+        var assignment = repair.RepairedWorkerAssignment;
+        if (assignment == null && repair.TryGetComponent(out BuildingUpgrade upgrade))
+            SetUpgradeOnly(upgrade);
+        else
+            SetBuilding(assignment);
     }
 
     // --------------------------------------------------
@@ -921,7 +933,7 @@ public class BuildingWorkersUI : MonoBehaviour
 
             if (repairButtonText != null)
             {
-                string repairLabel = $"Repair ({ruinedBuilding.RepairCost}$)";
+                string repairLabel = ruinedBuilding.RepairCost == 0 ? "Repair (Free)" : $"Repair ({ruinedBuilding.RepairCost}$)";
 
                 if (!ruinedBuilding.MeetsWaveRequirement)
                 {
@@ -958,13 +970,13 @@ public class BuildingWorkersUI : MonoBehaviour
 
                 if (buildingUpgrade.MeetsResortLevelRequirement)
                 {
-                    int currentCapacity = serviceBuilding != null
-                        ? serviceBuilding.Seats : 0;
+                    string benefit = serviceBuilding != null
+                        ? $"Capacity: {serviceBuilding.Seats} -> {buildingUpgrade.NextLevelCapacity}\n"
+                        : "Dock and ship upgrade\n";
 
                     repairButtonText.text =
                         $"{upgradeLabel}\n" +
-                        $"Capacity: {currentCapacity} → " +
-                        $"{buildingUpgrade.NextLevelCapacity}\n" +
+                        benefit +
                         costLabel +
                         BuildMissingCoinsLine(buildingUpgrade.NextLevelCost);
                 }
@@ -1502,8 +1514,9 @@ public class BuildingWorkersUI : MonoBehaviour
         {
             if (buildingNameText != null)
             {
-                buildingNameText.text =
-                    "No Building Selected";
+                buildingNameText.text = buildingUpgrade != null
+                    ? $"{buildingUpgrade.name} (Lv {buildingUpgrade.CurrentLevel})"
+                    : "No Building Selected";
             }
 
             if (workerCountText != null)

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/GardenCollection.php';
+require_once __DIR__ . '/BuildingCatalog.php';
 
 final class GardenProgression
 {
@@ -12,12 +13,16 @@ final class GardenProgression
         'animal_01' => [[2, 20, 2, 1], [4, 24, 2, 2]],
     ];
     private const SPEEDS = [1 => 1.0, 2 => 1.25, 3 => 1.5];
-    private const UPGRADE_COSTS = [1 => 150, 2 => 300];
+    public static function supports(string $key): bool
+    {
+        return isset(self::RECIPES[$key]);
+    }
 
     public static function snapshot(PDO $db, int $playerId): array
     {
         self::completeFinishedProductions($db, $playerId);
 
+        $catalog = BuildingCatalog::all($db);
         $states = [];
         foreach (array_keys(self::RECIPES) as $key) {
             $row = self::loadOrStart($db, $playerId, $key);
@@ -33,8 +38,8 @@ final class GardenProgression
                 'remaining_seconds' => max(0, (int) $row['remaining_microseconds']) / 1000000,
                 'duration_seconds' => $recipes[$ingredient][1] / self::SPEEDS[$level],
                 'speed_multiplier' => self::SPEEDS[$level],
-                'can_upgrade' => isset(self::UPGRADE_COSTS[$level]),
-                'next_upgrade_cost' => self::UPGRADE_COSTS[$level] ?? 0,
+                'can_upgrade' => isset($catalog[$key][$level + 1]),
+                'next_upgrade_cost' => $catalog[$key][$level + 1]['cost'] ?? 0,
             ];
         }
 
@@ -58,22 +63,14 @@ final class GardenProgression
         return ['status' => 'ok'];
     }
 
-    public static function upgrade(PDO $db, int $playerId, string $key): array
+    // Called inside the building upgrade transaction, after checking cost and level.
+    public static function applyUpgrade(PDO $db, int $playerId, string $key, int $level): void
     {
         self::completeFinishedProductions($db, $playerId);
         $row = self::loadOrStart($db, $playerId, $key);
-        $level = (int) $row['current_level'];
-        $cost = self::UPGRADE_COSTS[$level] ?? null;
-        if ($cost === null) {
-            throw new DomainException('Production building is at maximum level');
+        if ((int) $row['current_level'] !== $level || !isset(self::SPEEDS[$level + 1])) {
+            throw new DomainException('Invalid production level');
         }
-
-        $stmt = $db->prepare('UPDATE players SET coins = coins - :cost WHERE id = :id AND coins >= :minimum');
-        $stmt->execute(['cost' => $cost, 'id' => $playerId, 'minimum' => $cost]);
-        if ($stmt->rowCount() !== 1) {
-            throw new DomainException('Not enough coins');
-        }
-
         $remaining = max(0, (int) $row['remaining_microseconds']);
         $duration = (int) ceil($remaining * self::SPEEDS[$level] / self::SPEEDS[$level + 1]);
         $stmt = $db->prepare(
@@ -89,8 +86,6 @@ final class GardenProgression
         $stmt->bindValue(':id', $playerId, PDO::PARAM_INT);
         $stmt->bindValue(':key', $key);
         $stmt->execute();
-
-        return ['status' => 'ok'];
     }
 
     // The caller holds the player lock. Advance from the saved deadline, not

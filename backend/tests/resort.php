@@ -15,6 +15,8 @@ $completed = ['day_number' => 5, 'wave_number' => 4, 'total_requests' => 0,
 if (!$restarted) {
     passthru(escapeshellarg(PHP_BINARY) . ' scripts/reset_demo_player.php', $status);
     expect($status, 0, 'Reset before restart test');
+    $db->exec("UPDATE player_buildings SET repair_status='completed'
+               WHERE player_id=1 AND building_key IN ('hotel_01','restaurant_01','beach_bar_01')");
     request('/api/workers/upgrade', 401, $upgrade, false);
     request('/api/workers/upgrade', 400, $upgrade + ['performance_level' => 5]);
     request('/api/workers/transfer', 400, ['building_key' => 'pool_01']);
