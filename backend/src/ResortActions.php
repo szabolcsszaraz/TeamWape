@@ -31,6 +31,7 @@ final class ResortActions
                     '/api/areas/unlock' => self::unlock($db, $id, $body['area_key']),
                     '/api/services/boost' => self::boost($db, $id, $body['building_key']),
                 };
+
                 return ['status' => 'ok'];
             });
     }
@@ -44,11 +45,50 @@ final class ResortActions
 
     private static function upgrade(PDO $db, int $id, string $worker): void
     {
-        $stmt = $db->prepare('UPDATE player_workers SET performance_level = performance_level + 1
-            WHERE player_id = ? AND worker_key = ? AND performance_level < 5');
+        $stmt = $db->prepare(
+            'SELECT performance_level FROM player_workers
+             WHERE player_id = ? AND worker_key = ? FOR UPDATE'
+        );
         $stmt->execute([$id, $worker]);
-        if (!$stmt->rowCount()) throw new DomainException('Worker unavailable or at maximum level');
-        self::spendCoins($db, $id, 100);
+        $currentLevel = $stmt->fetchColumn();
+
+        if ($currentLevel === false || (int) $currentLevel >= 5) {
+            throw new DomainException('Worker unavailable or at maximum level');
+        }
+
+        $targetLevel = (int) $currentLevel + 1;
+
+        $stmt = $db->prepare(
+            'SELECT coin_cost, resource_cost FROM worker_upgrade_level_costs WHERE target_level = ?'
+        );
+        $stmt->execute([$targetLevel]);
+        $cost = $stmt->fetch();
+
+        if ($cost === false) {
+            throw new RuntimeException('Worker upgrade price is missing');
+        }
+
+        $coinCost = (int) $cost['coin_cost'];
+        $resourceCost = (int) $cost['resource_cost'];
+
+        if ($coinCost > 0 || $resourceCost > 0) {
+            $stmt = $db->prepare(
+                'UPDATE players
+                 SET coins = coins - ?, resources = resources - ?
+                 WHERE id = ? AND coins >= ? AND resources >= ?'
+            );
+            $stmt->execute([$coinCost, $resourceCost, $id, $coinCost, $resourceCost]);
+
+            if (!$stmt->rowCount()) {
+                throw new DomainException('Insufficient coins or resources');
+            }
+        }
+
+        $stmt = $db->prepare(
+            'UPDATE player_workers SET performance_level = ?
+             WHERE player_id = ? AND worker_key = ?'
+        );
+        $stmt->execute([$targetLevel, $id, $worker]);
     }
 
     private static function unlock(PDO $db, int $id, string $area): void

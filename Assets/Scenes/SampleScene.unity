@@ -4932,6 +4932,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TouchCameraPan
   panBounds: {fileID: 1035104568}
+  panHalfLife: 0.045
+  zoomHalfLife: 0.06
 --- !u!1001 &359365764
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -8642,6 +8644,9 @@ Transform:
   - {fileID: 1650458300}
   - {fileID: 369504711}
   - {fileID: 1750949476}
+  - {fileID: 1871069806305548656}
+  - {fileID: 3020670294806574921}
+  - {fileID: 1488509207}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &599790146
@@ -17367,7 +17372,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WorkerPerformanceUI
   worker: {fileID: 0}
   coinsManager: {fileID: 2133705478}
-  upgradeCoinCost: 100
+  upgradePrices:
+  - coins: 100
+    resources: 0
+  - coins: 100
+    resources: 50
+  - coins: 100
+    resources: 100
+  - coins: 200
+    resources: 200
   workerNameText: {fileID: 1171554240}
   performanceLevelText: {fileID: 1769150325}
   performanceMultiplierText: {fileID: 1921789973}
@@ -25446,6 +25459,202 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1483550200}
   m_Mesh: {fileID: 4300000, guid: f1fa545a387bc6f4291a1ac56d10201c, type: 2}
+--- !u!1 &1488509206
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1488509207}
+  - component: {fileID: 1488509208}
+  m_Layer: 0
+  m_Name: Buildingpraces
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1488509207
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1488509206}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: -6.456459, y: 0.44422007, z: 2.1606617}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 591757780}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1488509208
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1488509206}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9e01bd948f7f5004d81a377a01b73124, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BuildingPrices
+  prices:
+    rules_version: 1
+    repairs:
+    - building_key: animal_01
+      coins: 100
+      resources: 0
+      duration_seconds: 20
+      required_completed_waves: 0
+    - building_key: beach_bar_01
+      coins: 20
+      resources: 11
+      duration_seconds: 5
+      required_completed_waves: 0
+    - building_key: bungalow_01
+      coins: 100
+      resources: 11
+      duration_seconds: 30
+      required_completed_waves: 6
+    - building_key: dock_01
+      coins: 150
+      resources: 0
+      duration_seconds: 30
+      required_completed_waves: 0
+    - building_key: garden_01
+      coins: 75
+      resources: 0
+      duration_seconds: 15
+      required_completed_waves: 0
+    - building_key: hotel_01
+      coins: 10
+      resources: 2
+      duration_seconds: 10
+      required_completed_waves: 0
+    - building_key: pool_01
+      coins: 100
+      resources: 0
+      duration_seconds: 30
+      required_completed_waves: 3
+    - building_key: restaurant_01
+      coins: 15
+      resources: 11
+      duration_seconds: 10
+      required_completed_waves: 1
+    upgrades:
+    - building_key: animal_01
+      target_level: 2
+      coins: 150
+      resources: 0
+      duration_seconds: 0
+      required_resort_level: 1
+    - building_key: animal_01
+      target_level: 3
+      coins: 300
+      resources: 0
+      duration_seconds: 0
+      required_resort_level: 1
+    - building_key: beach_bar_01
+      target_level: 2
+      coins: 350
+      resources: 0
+      duration_seconds: 30
+      required_resort_level: 2
+    - building_key: beach_bar_01
+      target_level: 3
+      coins: 750
+      resources: 0
+      duration_seconds: 60
+      required_resort_level: 4
+    - building_key: bungalow_01
+      target_level: 2
+      coins: 600
+      resources: 0
+      duration_seconds: 40
+      required_resort_level: 3
+    - building_key: bungalow_01
+      target_level: 3
+      coins: 1200
+      resources: 0
+      duration_seconds: 80
+      required_resort_level: 5
+    - building_key: dock_01
+      target_level: 2
+      coins: 400
+      resources: 0
+      duration_seconds: 30
+      required_resort_level: 2
+    - building_key: dock_01
+      target_level: 3
+      coins: 800
+      resources: 0
+      duration_seconds: 60
+      required_resort_level: 4
+    - building_key: garden_01
+      target_level: 2
+      coins: 150
+      resources: 0
+      duration_seconds: 0
+      required_resort_level: 1
+    - building_key: garden_01
+      target_level: 3
+      coins: 300
+      resources: 0
+      duration_seconds: 0
+      required_resort_level: 1
+    - building_key: hotel_01
+      target_level: 2
+      coins: 1000
+      resources: 500
+      duration_seconds: 50
+      required_resort_level: 3
+    - building_key: hotel_01
+      target_level: 3
+      coins: 1800
+      resources: 0
+      duration_seconds: 90
+      required_resort_level: 5
+    - building_key: hotel_01
+      target_level: 4
+      coins: 2800
+      resources: 0
+      duration_seconds: 150
+      required_resort_level: 7
+    - building_key: hotel_01
+      target_level: 5
+      coins: 4000
+      resources: 0
+      duration_seconds: 240
+      required_resort_level: 10
+    - building_key: pool_01
+      target_level: 2
+      coins: 450
+      resources: 0
+      duration_seconds: 35
+      required_resort_level: 2
+    - building_key: pool_01
+      target_level: 3
+      coins: 900
+      resources: 0
+      duration_seconds: 70
+      required_resort_level: 4
+    - building_key: restaurant_01
+      target_level: 2
+      coins: 500
+      resources: 0
+      duration_seconds: 40
+      required_resort_level: 2
+    - building_key: restaurant_01
+      target_level: 3
+      coins: 1000
+      resources: 0
+      duration_seconds: 80
+      required_resort_level: 4
 --- !u!1 &1489488480
 GameObject:
   m_ObjectHideFlags: 0
@@ -38804,13 +39013,13 @@ Transform:
   m_GameObject: {fileID: 280612461398372053}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: 0.10452849, z: -0, w: 0.9945219}
-  m_LocalPosition: {x: 24.2, y: 5.375, z: 32.4}
+  m_LocalPosition: {x: -7.663149, y: -0.18077993, z: 8.582582}
   m_LocalScale: {x: 0.4, y: 0.4, z: 0.4}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1393899940}
   - {fileID: 883208083372757162}
-  m_Father: {fileID: 0}
+  m_Father: {fileID: 591757780}
   m_LocalEulerAnglesHint: {x: 0, y: 30, z: 0}
 --- !u!114 &1871069806305548657
 MonoBehaviour:
@@ -39054,13 +39263,13 @@ Transform:
   m_GameObject: {fileID: 7503359678620688103}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: 0.10452849, z: -0, w: 0.9945219}
-  m_LocalPosition: {x: 28.023125, y: 5.3815813, z: 34.17357}
+  m_LocalPosition: {x: -3.840025, y: -0.17419863, z: 10.35615}
   m_LocalScale: {x: 0.35, y: 0.35, z: 0.35}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 7688061756431450191}
   - {fileID: 1386260934290594593}
-  m_Father: {fileID: 0}
+  m_Father: {fileID: 591757780}
   m_LocalEulerAnglesHint: {x: 0, y: 30, z: 0}
 --- !u!114 &3051677351038765990
 MonoBehaviour:
@@ -40027,5 +40236,3 @@ SceneRoots:
   - {fileID: 1875874433}
   - {fileID: 610279507}
   - {fileID: 591757780}
-  - {fileID: 1871069806305548656}
-  - {fileID: 3020670294806574921}

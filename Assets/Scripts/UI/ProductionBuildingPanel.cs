@@ -17,12 +17,19 @@ public class ProductionBuildingPanel : MonoBehaviour
     [SerializeField] private TMP_Text actionButtonText;
 
     private BuildingWorkersUI workersUI;
+    private BuildingPrices buildingPrices;
+    private PlayerCoinsManager coinsManager;
+    private PlayerResourcesManager resourcesManager;
+    private ApiClient apiClient;
     private GardenProduction selectedProduction;
+    private BuildingUpgrade selectedUpgrade;
+
     private bool showingProduction;
     private bool workersUiWasEnabled;
+    private string displayedStatus;
+    private string displayedAction;
     private int displayedLevel = -1;
-    private bool displayedReady;
-    private int? displayedUpgradeCost;
+    private float displayedSpeed;
 
     private void Awake()
     {
@@ -31,6 +38,11 @@ public class ProductionBuildingPanel : MonoBehaviour
 
     private void OnEnable()
     {
+        buildingPrices = FindFirstObjectByType<BuildingPrices>();
+        coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
+        resourcesManager = FindFirstObjectByType<PlayerResourcesManager>();
+        apiClient = FindFirstObjectByType<ApiClient>();
+
         if (actionButton != null)
             actionButton.onClick.AddListener(HandleUpgrade);
     }
@@ -71,7 +83,10 @@ public class ProductionBuildingPanel : MonoBehaviour
         }
 
         selectedProduction = production;
+        selectedUpgrade = production.GetComponent<BuildingUpgrade>();
         displayedLevel = -1;
+        displayedStatus = null;
+        displayedAction = null;
 
         if (buildingNameText != null)
             buildingNameText.text = production.gameObject.name;
@@ -97,7 +112,33 @@ public class ProductionBuildingPanel : MonoBehaviour
 
         showingProduction = false;
         selectedProduction = null;
+        selectedUpgrade = null;
         workersUI.enabled = workersUiWasEnabled;
+    }
+
+    private int GetUpgradeResourceCost()
+    {
+        return buildingPrices != null
+            ? buildingPrices.GetUpgradeResourceCost(
+                selectedProduction.BuildingKey,
+                selectedProduction.CurrentLevel + 1
+            )
+            : 0;
+    }
+
+    private bool CanStartUpgrade(int resourceCost)
+    {
+        if (apiClient != null &&
+            (selectedUpgrade == null ||
+             selectedUpgrade.IsUpgrading ||
+             !selectedUpgrade.MeetsResortLevelRequirement))
+        {
+            return false;
+        }
+
+        return selectedProduction.CanUpgrade &&
+            (resourceCost == 0 ||
+                (apiClient != null && BuildingPrices.HasEnoughResources(resourcesManager, resourceCost)));
     }
 
     private void HandleUpgrade()
@@ -105,39 +146,77 @@ public class ProductionBuildingPanel : MonoBehaviour
         if (selectedProduction == null)
             return;
 
-        selectedProduction.TryUpgrade();
+        if (CanStartUpgrade(GetUpgradeResourceCost()))
+        {
+            selectedProduction.TryUpgrade();
+        }
+
         RefreshDisplay();
     }
 
     private void RefreshDisplay()
     {
-        actionButton.interactable = selectedProduction.CanUpgrade;
-
         int level = selectedProduction.CurrentLevel;
-        bool ready = selectedProduction.IsBatchReady;
+        float speed = selectedProduction.SpeedMultiplier;
         int? upgradeCost = selectedProduction.NextUpgradeCost;
+        int resourceCost = upgradeCost.HasValue ? GetUpgradeResourceCost() : 0;
+        bool upgrading = selectedUpgrade != null && selectedUpgrade.IsUpgrading;
 
-        if (level == displayedLevel && ready == displayedReady && upgradeCost == displayedUpgradeCost)
-            return;
+        string status = upgrading
+            ? "Status: Upgrading"
+            : selectedProduction.IsBatchReady ? "Status: Ready" : "Status: Producing";
+        string action = BuildActionLabel(level, upgradeCost, resourceCost, upgrading);
 
-        displayedLevel = level;
-        displayedReady = ready;
-        displayedUpgradeCost = upgradeCost;
+        actionButton.interactable = CanStartUpgrade(resourceCost);
 
-        if (statusText != null)
-            statusText.text = ready ? "Status: Ready" : "Status: Producing";
+        if (displayedStatus != status && statusText != null)
+            statusText.text = status;
 
-        if (levelText != null)
+        if (displayedLevel != level && levelText != null)
             levelText.text = $"Level: {level}";
 
-        if (speedText != null)
-            speedText.text = $"Speed: {selectedProduction.SpeedMultiplier:0.##}x";
+        if ((displayedLevel != level || displayedSpeed != speed) && speedText != null)
+            speedText.text = $"Speed: {speed:0.##}x";
 
-        if (actionButtonText != null)
+        if (displayedAction != action && actionButtonText != null)
+            actionButtonText.text = action;
+
+        displayedStatus = status;
+        displayedLevel = level;
+        displayedSpeed = speed;
+        displayedAction = action;
+    }
+
+    private string BuildActionLabel(int level, int? coinCost, int resourceCost, bool upgrading)
+    {
+        if (upgrading)
         {
-            actionButtonText.text = !upgradeCost.HasValue
-                ? "Max level"
-                : $"Upgrade Lv. {level + 1}\n{upgradeCost.Value} Coins";
+            int remaining = Mathf.CeilToInt(selectedUpgrade.UpgradeRemainingTime);
+            return $"Upgrading to Lv. {selectedUpgrade.UpgradingToLevel}\n" +
+                $"Remaining {remaining / 60:00}:{remaining % 60:00}";
         }
+
+        if (!coinCost.HasValue)
+        {
+            return "Max level";
+        }
+
+        string label = $"Upgrade Lv. {level + 1}\n{BuildingPrices.FormatCost(coinCost.Value, resourceCost)}";
+
+        if (apiClient != null && selectedUpgrade == null)
+        {
+            return $"{label}\nUpgrade unavailable";
+        }
+
+        if (selectedUpgrade != null && !selectedUpgrade.MeetsResortLevelRequirement)
+        {
+            return $"{label}\nRequires Resort Level {selectedUpgrade.MinimumRequiredResortLevel}";
+        }
+
+        int missingCoins = coinsManager != null ? coinsManager.GetMissingCoins(coinCost.Value) : 0;
+        int resourceBalance = resourcesManager != null ? resourcesManager.CurrentResources : 0;
+        int missingResources = Mathf.Max(0, resourceCost - resourceBalance);
+
+        return label + BuildingPrices.FormatMissingCost(missingCoins, missingResources);
     }
 }

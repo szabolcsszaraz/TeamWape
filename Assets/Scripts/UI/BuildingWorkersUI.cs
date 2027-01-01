@@ -43,7 +43,6 @@ public class BuildingWorkersUI : MonoBehaviour
     [SerializeField] private Button skipUpgradeButton;
     [SerializeField] private TMP_Text skipUpgradeButtonText;
 
-    // SCRUM-21: Confirmation dialog references.
     [Header("Skip Upgrade Confirmation UI")]
     [SerializeField] private GameObject skipUpgradeConfirmPanel;
     [SerializeField] private TMP_Text confirmTitleText;
@@ -64,41 +63,28 @@ public class BuildingWorkersUI : MonoBehaviour
     [SerializeField] private Image energyBoostTimerFill;
 
     [Header("Energy Boost Timer Colors")]
-    [SerializeField] private Color timerHighColor =
-        new Color(0.20f, 0.75f, 0.40f);
-
-    [SerializeField] private Color timerMediumColor =
-        new Color(0.90f, 0.72f, 0.18f);
-
-    [SerializeField] private Color timerLowColor =
-        new Color(0.90f, 0.30f, 0.30f);
+    [SerializeField] private Color timerHighColor = new Color(0.20f, 0.75f, 0.40f);
+    [SerializeField] private Color timerMediumColor = new Color(0.90f, 0.72f, 0.18f);
+    [SerializeField] private Color timerLowColor = new Color(0.90f, 0.30f, 0.30f);
 
     [Header("Energy Boost Timer Color Thresholds")]
-    [SerializeField, Range(0f, 1f)]
-    private float lowTimeThreshold = 0.33f;
-
-    [SerializeField, Range(0f, 1f)]
-    private float highTimeThreshold = 0.66f;
+    [SerializeField, Range(0f, 1f)] private float lowTimeThreshold = 0.33f;
+    [SerializeField, Range(0f, 1f)] private float highTimeThreshold = 0.66f;
 
     private BuildingRepair ruinedBuilding;
     private BuildingUpgrade buildingUpgrade;
+    private BuildingPrices buildingPrices;
     private PlayerCoinsManager coinsManager;
+    private PlayerResourcesManager resourcesManager;
     private PlayerGemsManager gemsManager;
     private DayStateManager dayStateManager;
 
-    // The building being confirmed is tracked separately
-    // so switching to another building cannot spend Gems
-    // on the wrong upgrade.
+    // Track the confirmed action separately from the current building selection.
     private BuildingUpgrade pendingSkipUpgrade;
-
-    // Timed Repair uses the same timer and confirmation dialog.
     private BuildingRepair pendingSkipRepair;
-
-    // Energy Boost uses the same confirmation dialog as Skip Upgrade.
     private ServiceBuilding pendingEnergyBoost;
 
     private WorkerData selectedWorker;
-
     private readonly List<WorkerListItemUI> displayedItems = new();
 
     public WorkerData SelectedWorker => selectedWorker;
@@ -108,50 +94,25 @@ public class BuildingWorkersUI : MonoBehaviour
 
     private void Awake()
     {
-        coinsManager =
-            FindFirstObjectByType<PlayerCoinsManager>();
-
-        gemsManager =
-            FindFirstObjectByType<PlayerGemsManager>();
-
+        coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
+        gemsManager = FindFirstObjectByType<PlayerGemsManager>();
         dayStateManager = DayStateManager.Instance;
 
         if (repairButton != null)
-        {
-            repairButton.onClick.AddListener(
-                HandleRepairClicked
-            );
-        }
+            repairButton.onClick.AddListener(HandleRepairClicked);
 
         if (energyBoostButton != null)
-        {
-            energyBoostButton.onClick.AddListener(
-                HandleEnergyBoostClicked
-            );
-        }
+            energyBoostButton.onClick.AddListener(HandleEnergyBoostClicked);
 
         if (skipUpgradeButton != null)
-        {
-            skipUpgradeButton.onClick.AddListener(
-                HandleSkipUpgradeClicked
-            );
-        }
+            skipUpgradeButton.onClick.AddListener(HandleSkipUpgradeClicked);
 
         if (cancelButton != null)
-        {
-            cancelButton.onClick.AddListener(
-                HandleCancelSkipClicked
-            );
-        }
+            cancelButton.onClick.AddListener(HandleCancelSkipClicked);
 
         if (confirmButton != null)
-        {
-            confirmButton.onClick.AddListener(
-                HandleConfirmSkipClicked
-            );
-        }
+            confirmButton.onClick.AddListener(HandleConfirmSkipClicked);
 
-        // Hide the dialog at startup.
         CloseSkipConfirmation();
     }
 
@@ -163,27 +124,22 @@ public class BuildingWorkersUI : MonoBehaviour
         SubscribeToDayEvents();
 
         if (unlockManager != null)
-        {
             unlockManager.OnUnlockProgressChanged += RefreshRepairSection;
-        }
 
         if (coinsManager == null)
-        {
-            coinsManager =
-                FindFirstObjectByType<PlayerCoinsManager>();
-        }
+            coinsManager = FindFirstObjectByType<PlayerCoinsManager>();
 
         if (coinsManager != null)
-        {
-            coinsManager.OnCoinsChanged -= HandleCoinsChanged;
-            coinsManager.OnCoinsChanged += HandleCoinsChanged;
-        }
+            coinsManager.OnCoinsChanged += HandlePurchaseBalanceChanged;
+
+        resourcesManager = FindFirstObjectByType<PlayerResourcesManager>();
+        if (resourcesManager != null)
+            resourcesManager.OnResourcesChanged += HandlePurchaseBalanceChanged;
+
+        buildingPrices = FindFirstObjectByType<BuildingPrices>();
 
         if (gemsManager == null)
-        {
-            gemsManager =
-                FindFirstObjectByType<PlayerGemsManager>();
-        }
+            gemsManager = FindFirstObjectByType<PlayerGemsManager>();
 
         if (gemsManager != null)
         {
@@ -193,8 +149,7 @@ public class BuildingWorkersUI : MonoBehaviour
         else
         {
             Debug.LogWarning(
-                "BuildingWorkersUI: PlayerGemsManager not found. " +
-                "Skip Upgrade will remain unavailable.",
+                "BuildingWorkersUI: PlayerGemsManager not found. Skip Upgrade will remain unavailable.",
                 this
             );
         }
@@ -212,57 +167,34 @@ public class BuildingWorkersUI : MonoBehaviour
         UnsubscribeFromDayEvents();
 
         if (unlockManager != null)
-        {
             unlockManager.OnUnlockProgressChanged -= RefreshRepairSection;
-        }
 
         if (coinsManager != null)
-        {
-            coinsManager.OnCoinsChanged -= HandleCoinsChanged;
-        }
+            coinsManager.OnCoinsChanged -= HandlePurchaseBalanceChanged;
+
+        if (resourcesManager != null)
+            resourcesManager.OnResourcesChanged -= HandlePurchaseBalanceChanged;
 
         if (gemsManager != null)
-        {
             gemsManager.OnGemsChanged -= HandleGemsChanged;
-        }
     }
 
     private void OnDestroy()
     {
         if (repairButton != null)
-        {
-            repairButton.onClick.RemoveListener(
-                HandleRepairClicked
-            );
-        }
+            repairButton.onClick.RemoveListener(HandleRepairClicked);
 
         if (energyBoostButton != null)
-        {
-            energyBoostButton.onClick.RemoveListener(
-                HandleEnergyBoostClicked
-            );
-        }
+            energyBoostButton.onClick.RemoveListener(HandleEnergyBoostClicked);
 
         if (skipUpgradeButton != null)
-        {
-            skipUpgradeButton.onClick.RemoveListener(
-                HandleSkipUpgradeClicked
-            );
-        }
+            skipUpgradeButton.onClick.RemoveListener(HandleSkipUpgradeClicked);
 
         if (cancelButton != null)
-        {
-            cancelButton.onClick.RemoveListener(
-                HandleCancelSkipClicked
-            );
-        }
+            cancelButton.onClick.RemoveListener(HandleCancelSkipClicked);
 
         if (confirmButton != null)
-        {
-            confirmButton.onClick.RemoveListener(
-                HandleConfirmSkipClicked
-            );
-        }
+            confirmButton.onClick.RemoveListener(HandleConfirmSkipClicked);
     }
 
     private void Update()
@@ -273,16 +205,12 @@ public class BuildingWorkersUI : MonoBehaviour
             RefreshUpgradeTimerUI();
         }
 
-        if (pendingSkipUpgrade != null ||
-            pendingSkipRepair != null ||
-            pendingEnergyBoost != null)
+        if (pendingSkipUpgrade != null || pendingSkipRepair != null || pendingEnergyBoost != null)
         {
             RefreshSkipConfirmation();
         }
 
-        if (serviceBuilding != null &&
-            ruinedBuilding == null &&
-            serviceBuilding.IsEnergyBoostActive)
+        if (serviceBuilding != null && ruinedBuilding == null && serviceBuilding.IsEnergyBoostActive)
         {
             RefreshEnergyBoostUI();
         }
@@ -299,22 +227,13 @@ public class BuildingWorkersUI : MonoBehaviour
         }
     }
 
-    // --------------------------------------------------
-    // DAY EVENTS
-    // --------------------------------------------------
-
     private void SubscribeToDayEvents()
     {
         if (dayStateManager == null)
-        {
             dayStateManager = DayStateManager.Instance;
-        }
 
         if (dayStateManager == null)
-        {
-            dayStateManager =
-                FindFirstObjectByType<DayStateManager>();
-        }
+            dayStateManager = FindFirstObjectByType<DayStateManager>();
 
         if (dayStateManager != null)
         {
@@ -326,31 +245,26 @@ public class BuildingWorkersUI : MonoBehaviour
     private void UnsubscribeFromDayEvents()
     {
         if (dayStateManager != null)
-        {
             dayStateManager.OnDayChanged -= HandleDayChanged;
-        }
     }
 
     private void HandleDayChanged(int newDay)
     {
         Debug.Log(
-            $"BuildingWorkersUI: Day {newDay} started. " +
-            "Refreshing Energy Boost availability.",
+            $"BuildingWorkersUI: Day {newDay} started. Refreshing Energy Boost availability.",
             this
         );
-
         RefreshEnergyBoostUI();
     }
-
-    // --------------------------------------------------
-    // REPAIR / UPGRADE ACTIONS
-    // --------------------------------------------------
 
     public void SetUpgradeOnly(BuildingUpgrade upgrade)
     {
         SetBuilding(null);
         buildingUpgrade = upgrade;
-        if (isActiveAndEnabled) SubscribeToUpgradeEvents();
+
+        if (isActiveAndEnabled)
+            SubscribeToUpgradeEvents();
+
         RefreshUI();
     }
 
@@ -369,11 +283,30 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshUI();
     }
 
+    private int GetRepairResourceCost()
+    {
+        return buildingPrices != null && ruinedBuilding != null
+            ? buildingPrices.GetRepairResourceCost(ruinedBuilding.BuildingKey)
+            : 0;
+    }
+
+    private int GetUpgradeResourceCost()
+    {
+        return buildingPrices != null && buildingUpgrade != null
+            ? buildingPrices.GetUpgradeResourceCost(
+                buildingUpgrade.BuildingKey,
+                buildingUpgrade.CurrentLevel + 1
+            )
+            : 0;
+    }
+
     private void HandleRepairClicked()
     {
         if (ruinedBuilding != null)
         {
-            if (ruinedBuilding.IsRepairing)
+            if (ruinedBuilding.IsRepairing ||
+                !ruinedBuilding.CanAfford ||
+                !BuildingPrices.HasEnoughResources(resourcesManager, GetRepairResourceCost()))
             {
                 RefreshRepairSection();
                 return;
@@ -386,8 +319,6 @@ public class BuildingWorkersUI : MonoBehaviour
                 return;
             }
 
-            // A successful TryRepair starts the timer, not the model swap.
-            // A zero-duration repair can complete in the same call.
             if (repair.IsRepaired)
             {
                 HandleRepairCompleted(repair);
@@ -396,19 +327,17 @@ public class BuildingWorkersUI : MonoBehaviour
             {
                 RefreshUI();
             }
+
             return;
         }
 
         if (buildingUpgrade != null)
         {
-            bool started = buildingUpgrade.TryUpgrade();
-
-            if (started)
+            if (buildingUpgrade.CanAfford &&
+                BuildingPrices.HasEnoughResources(resourcesManager, GetUpgradeResourceCost()) &&
+                buildingUpgrade.TryUpgrade())
             {
-                Debug.Log(
-                    $"{buildingUpgrade.name}: Timed upgrade started.",
-                    this
-                );
+                Debug.Log($"BuildingWorkersUI: Timed upgrade started for {buildingUpgrade.name}.", this);
             }
 
             RefreshRepairSection();
@@ -416,7 +345,7 @@ public class BuildingWorkersUI : MonoBehaviour
         }
     }
 
-    private void HandleCoinsChanged(int coins)
+    private void HandlePurchaseBalanceChanged(int balance)
     {
         RefreshRepairSection();
     }
@@ -425,37 +354,27 @@ public class BuildingWorkersUI : MonoBehaviour
     {
         RefreshUpgradeTimerUI();
 
-        if (pendingSkipUpgrade != null ||
-            pendingSkipRepair != null ||
-            pendingEnergyBoost != null)
+        if (pendingSkipUpgrade != null || pendingSkipRepair != null || pendingEnergyBoost != null)
         {
             RefreshSkipConfirmation();
         }
     }
 
-    // --------------------------------------------------
-    // SCRUM-21: SKIP UPGRADE CONFIRMATION
-    // --------------------------------------------------
-
     private void HandleSkipUpgradeClicked()
     {
-        // The same button skips either a timed Repair or an Upgrade.
         if (ruinedBuilding != null)
         {
             OpenSkipRepairConfirmation();
             return;
         }
 
-        if (buildingUpgrade == null ||
-            !buildingUpgrade.IsUpgrading ||
-            gemsManager == null)
+        if (buildingUpgrade == null || !buildingUpgrade.IsUpgrading || gemsManager == null)
         {
             return;
         }
 
         int gemCost = buildingUpgrade.SkipUpgradeGemCost;
-        if (gemCost <= 0 ||
-            !gemsManager.HasEnoughGems(gemCost))
+        if (gemCost <= 0 || !gemsManager.HasEnoughGems(gemCost))
         {
             RefreshUpgradeTimerUI();
             return;
@@ -468,16 +387,13 @@ public class BuildingWorkersUI : MonoBehaviour
 
     private void OpenSkipRepairConfirmation()
     {
-        if (ruinedBuilding == null ||
-            !ruinedBuilding.IsRepairing ||
-            gemsManager == null)
+        if (ruinedBuilding == null || !ruinedBuilding.IsRepairing || gemsManager == null)
         {
             return;
         }
 
         int gemCost = ruinedBuilding.SkipRepairGemCost;
-        if (gemCost <= 0 ||
-            !gemsManager.HasEnoughGems(gemCost))
+        if (gemCost <= 0 || !gemsManager.HasEnoughGems(gemCost))
         {
             RefreshUpgradeTimerUI();
             return;
@@ -492,10 +408,7 @@ public class BuildingWorkersUI : MonoBehaviour
     {
         if (skipUpgradeConfirmPanel == null)
         {
-            Debug.LogError(
-                "BuildingWorkersUI: Shared confirmation panel is missing!",
-                this
-            );
+            Debug.LogError("BuildingWorkersUI: Shared confirmation panel is missing!", this);
             CloseSkipConfirmation();
             return;
         }
@@ -505,7 +418,6 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshSkipConfirmation();
     }
 
-    // Reuse the existing confirmation panel for paid Energy Boost.
     private void OpenEnergyBoostConfirmation()
     {
         if (ruinedBuilding != null ||
@@ -536,8 +448,6 @@ public class BuildingWorkersUI : MonoBehaviour
 
     private void HandleConfirmSkipClicked()
     {
-        // The same Confirm button can purchase Energy Boost
-        // or immediately complete an ongoing building upgrade.
         if (pendingEnergyBoost != null)
         {
             if (pendingEnergyBoost != serviceBuilding ||
@@ -561,15 +471,15 @@ public class BuildingWorkersUI : MonoBehaviour
             ApiClient api = FindFirstObjectByType<ApiClient>();
             if (api != null)
             {
-                if (!api.CanSendPlayerAction || !selectedBoost.CanActivateEnergyBoost) return;
+                if (!api.CanSendPlayerAction || !selectedBoost.CanActivateEnergyBoost)
+                    return;
+
                 api.BoostService(selectedBoost.GetComponent<WorkerAssignment>().AssignmentKey);
                 CloseSkipConfirmation();
                 return;
             }
 
-            bool activated = selectedBoost.TryActivateEnergyBoostWithGems(
-                gemsManager
-            );
+            bool activated = selectedBoost.TryActivateEnergyBoostWithGems(gemsManager);
 
             CloseSkipConfirmation();
             RefreshEnergyBoostUI();
@@ -578,8 +488,7 @@ public class BuildingWorkersUI : MonoBehaviour
             if (activated)
             {
                 Debug.Log(
-                    $"BuildingWorkersUI: Purchased Energy Boost for " +
-                    $"{selectedBoost.name} ({gemCost} Gems).",
+                    $"BuildingWorkersUI: Purchased Energy Boost for {selectedBoost.name} ({gemCost} Gems).",
                     this
                 );
             }
@@ -590,11 +499,10 @@ public class BuildingWorkersUI : MonoBehaviour
         {
             BuildingRepair repair = pendingSkipRepair;
 
-            if (repair != ruinedBuilding ||
-                !repair.IsRepairing ||
-                gemsManager == null)
+            if (repair != ruinedBuilding || !repair.IsRepairing || gemsManager == null)
             {
                 CloseSkipConfirmation();
+                RefreshUpgradeTimerUI();
                 return;
             }
 
@@ -643,31 +551,24 @@ public class BuildingWorkersUI : MonoBehaviour
 
         if (!gemsManager.HasEnoughGems(currentCost))
         {
-            Debug.LogWarning(
-                "Not enough Gems to confirm Skip Upgrade.", this
-            );
+            Debug.LogWarning("Not enough Gems to confirm Skip Upgrade.", this);
             RefreshSkipConfirmation();
             RefreshUpgradeTimerUI();
             return;
         }
 
-        bool completed = pendingSkipUpgrade.TrySkipUpgradeWithGems(
-            gemsManager
-        );
+        bool completed = pendingSkipUpgrade.TrySkipUpgradeWithGems(gemsManager);
 
         CloseSkipConfirmation();
         if (completed)
         {
-            Debug.Log(
-                "BuildingWorkersUI: Skip Upgrade completed.", this
-            );
+            Debug.Log("BuildingWorkersUI: Skip Upgrade completed.", this);
         }
         RefreshUI();
     }
 
     private void RefreshSkipConfirmation()
     {
-        // Paid Energy Boost confirmation mode.
         if (pendingEnergyBoost != null)
         {
             if (pendingEnergyBoost != serviceBuilding ||
@@ -679,8 +580,7 @@ public class BuildingWorkersUI : MonoBehaviour
             }
 
             int cost = pendingEnergyBoost.EnergyBoostGemCost;
-            int balance = gemsManager != null
-                ? gemsManager.CurrentGems : 0;
+            int balance = gemsManager != null ? gemsManager.CurrentGems : 0;
 
             if (confirmTitleText != null)
                 confirmTitleText.text = "Activate Energy Boost?";
@@ -688,59 +588,51 @@ public class BuildingWorkersUI : MonoBehaviour
             if (confirmDescriptionText != null)
             {
                 confirmDescriptionText.text =
-                    $"Boost service speed x" +
-                    $"{pendingEnergyBoost.EnergyBoostMultiplier:0.00} for " +
-                    $"{pendingEnergyBoost.EnergyBoostDuration:0} seconds?";
+                    $"Boost service speed x{pendingEnergyBoost.EnergyBoostMultiplier:0.00} " +
+                    $"for {pendingEnergyBoost.EnergyBoostDuration:0} seconds?";
             }
 
             if (confirmCostText != null)
-                confirmCostText.text = $"Cost: {cost} " +
-                    (cost == 1 ? "Gem" : "Gems");
+                confirmCostText.text = $"Cost: {cost} " + (cost == 1 ? "Gem" : "Gems");
 
             if (confirmBalanceText != null)
                 confirmBalanceText.text = $"Your Gems: {balance}";
 
             if (confirmButton != null)
-                confirmButton.interactable = cost > 0 &&
-                    gemsManager != null && gemsManager.HasEnoughGems(cost);
+                confirmButton.interactable = cost > 0 && gemsManager != null && gemsManager.HasEnoughGems(cost);
+
             return;
         }
 
-        // Repair uses the same confirmation panel with different text.
         if (pendingSkipRepair != null)
         {
-            if (pendingSkipRepair != ruinedBuilding ||
-                !pendingSkipRepair.IsRepairing)
+            if (pendingSkipRepair != ruinedBuilding || !pendingSkipRepair.IsRepairing)
             {
                 CloseSkipConfirmation();
                 return;
             }
 
             int cost = pendingSkipRepair.SkipRepairGemCost;
-            int balance = gemsManager != null
-                ? gemsManager.CurrentGems : 0;
+            int balance = gemsManager != null ? gemsManager.CurrentGems : 0;
 
             if (confirmTitleText != null)
                 confirmTitleText.text = "Skip Building Repair?";
 
             if (confirmDescriptionText != null)
-                confirmDescriptionText.text =
-                    $"Complete the repair of {pendingSkipRepair.BuildingName} immediately?";
+                confirmDescriptionText.text = $"Complete the repair of {pendingSkipRepair.BuildingName} immediately?";
 
             if (confirmCostText != null)
-                confirmCostText.text = $"Cost: {cost} " +
-                    (cost == 1 ? "Gem" : "Gems");
+                confirmCostText.text = $"Cost: {cost} " + (cost == 1 ? "Gem" : "Gems");
 
             if (confirmBalanceText != null)
                 confirmBalanceText.text = $"Your Gems: {balance}";
 
             if (confirmButton != null)
-                confirmButton.interactable = cost > 0 &&
-                    gemsManager != null && gemsManager.HasEnoughGems(cost);
+                confirmButton.interactable = cost > 0 && gemsManager != null && gemsManager.HasEnoughGems(cost);
+
             return;
         }
 
-        // Existing Skip Upgrade confirmation mode.
         if (pendingSkipUpgrade == null ||
             pendingSkipUpgrade != buildingUpgrade ||
             !pendingSkipUpgrade.IsUpgrading ||
@@ -751,23 +643,17 @@ public class BuildingWorkersUI : MonoBehaviour
         }
 
         int gemCost = pendingSkipUpgrade.SkipUpgradeGemCost;
-        int currentBalance = gemsManager != null
-            ? gemsManager.CurrentGems : 0;
-
-        bool canConfirm = gemsManager != null &&
-            gemCost > 0 && gemsManager.HasEnoughGems(gemCost);
+        int currentBalance = gemsManager != null ? gemsManager.CurrentGems : 0;
+        bool canConfirm = gemsManager != null && gemCost > 0 && gemsManager.HasEnoughGems(gemCost);
 
         if (confirmTitleText != null)
             confirmTitleText.text = "Skip Building Upgrade?";
 
         if (confirmDescriptionText != null)
-            confirmDescriptionText.text =
-                $"Complete the upgrade to Level " +
-                $"{pendingSkipUpgrade.UpgradingToLevel} immediately?";
+            confirmDescriptionText.text = $"Complete the upgrade to Level {pendingSkipUpgrade.UpgradingToLevel} immediately?";
 
         if (confirmCostText != null)
-            confirmCostText.text = $"Cost: {gemCost} " +
-                (gemCost == 1 ? "Gem" : "Gems");
+            confirmCostText.text = $"Cost: {gemCost} " + (gemCost == 1 ? "Gem" : "Gems");
 
         if (confirmBalanceText != null)
             confirmBalanceText.text = $"Your Gems: {currentBalance}";
@@ -786,24 +672,15 @@ public class BuildingWorkersUI : MonoBehaviour
             skipUpgradeConfirmPanel.SetActive(false);
     }
 
-    // --------------------------------------------------
-    // BUILDING UPGRADE EVENTS
-    // --------------------------------------------------
-
     private void SubscribeToUpgradeEvents()
     {
         if (buildingUpgrade == null)
             return;
 
-        buildingUpgrade.OnUpgradeStarted -=
-            HandleUpgradeStarted;
-        buildingUpgrade.OnUpgradeStarted +=
-            HandleUpgradeStarted;
-
-        buildingUpgrade.OnUpgradeCompleted -=
-            HandleUpgradeCompleted;
-        buildingUpgrade.OnUpgradeCompleted +=
-            HandleUpgradeCompleted;
+        buildingUpgrade.OnUpgradeStarted -= HandleUpgradeStarted;
+        buildingUpgrade.OnUpgradeStarted += HandleUpgradeStarted;
+        buildingUpgrade.OnUpgradeCompleted -= HandleUpgradeCompleted;
+        buildingUpgrade.OnUpgradeCompleted += HandleUpgradeCompleted;
     }
 
     private void UnsubscribeFromUpgradeEvents()
@@ -811,15 +688,11 @@ public class BuildingWorkersUI : MonoBehaviour
         if (buildingUpgrade == null)
             return;
 
-        buildingUpgrade.OnUpgradeStarted -=
-            HandleUpgradeStarted;
-
-        buildingUpgrade.OnUpgradeCompleted -=
-            HandleUpgradeCompleted;
+        buildingUpgrade.OnUpgradeStarted -= HandleUpgradeStarted;
+        buildingUpgrade.OnUpgradeCompleted -= HandleUpgradeCompleted;
     }
 
-    private void HandleUpgradeStarted(
-        BuildingUpgrade upgrade)
+    private void HandleUpgradeStarted(BuildingUpgrade upgrade)
     {
         if (upgrade != buildingUpgrade)
             return;
@@ -828,8 +701,7 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshUpgradeTimerUI();
     }
 
-    private void HandleUpgradeCompleted(
-        BuildingUpgrade upgrade)
+    private void HandleUpgradeCompleted(BuildingUpgrade upgrade)
     {
         if (upgrade != buildingUpgrade)
             return;
@@ -841,10 +713,6 @@ public class BuildingWorkersUI : MonoBehaviour
 
         RefreshUI();
     }
-
-    // --------------------------------------------------
-    // BUILDING REPAIR EVENTS
-    // --------------------------------------------------
 
     private void SubscribeToRepairEvents()
     {
@@ -879,7 +747,6 @@ public class BuildingWorkersUI : MonoBehaviour
         if (repair != ruinedBuilding || !repair.IsRepaired)
             return;
 
-        // The repair event fires after OnRepaired, so models are ready.
         CloseSkipConfirmation();
         var assignment = repair.RepairedWorkerAssignment;
         if (assignment == null && repair.TryGetComponent(out BuildingUpgrade upgrade))
@@ -888,140 +755,121 @@ public class BuildingWorkersUI : MonoBehaviour
             SetBuilding(assignment);
     }
 
-    // --------------------------------------------------
-    // REPAIR / UPGRADE PANEL VISIBILITY
-    // --------------------------------------------------
-
     private void RefreshRepairSection()
     {
-        bool hasRuinedBuilding = ruinedBuilding != null &&
-            !ruinedBuilding.IsRepaired;
-
-        bool isRepairing = hasRuinedBuilding &&
-            ruinedBuilding.IsRepairing;
-
+        bool hasRuinedBuilding = ruinedBuilding != null && !ruinedBuilding.IsRepaired;
+        bool isRepairing = hasRuinedBuilding && ruinedBuilding.IsRepairing;
         bool showRepairButton = hasRuinedBuilding && !isRepairing;
 
-        bool isUpgrading = !hasRuinedBuilding &&
-            buildingUpgrade != null &&
-            buildingUpgrade.IsUpgrading;
-
-        bool showUpgradeButton = !hasRuinedBuilding &&
-            !isUpgrading &&
-            buildingUpgrade != null &&
-            buildingUpgrade.CanUpgrade;
+        bool isUpgrading = !hasRuinedBuilding && buildingUpgrade != null && buildingUpgrade.IsUpgrading;
+        bool showUpgradeButton = !hasRuinedBuilding && !isUpgrading &&
+            buildingUpgrade != null && buildingUpgrade.CanUpgrade;
 
         bool showTimer = isRepairing || isUpgrading;
 
         if (repairSection != null)
-            repairSection.SetActive(
-                showRepairButton || showUpgradeButton || showTimer
-            );
+            repairSection.SetActive(showRepairButton || showUpgradeButton || showTimer);
 
         if (repairButton != null)
-            repairButton.gameObject.SetActive(
-                showRepairButton || showUpgradeButton
-            );
+            repairButton.gameObject.SetActive(showRepairButton || showUpgradeButton);
 
         if (upgradeTimerSection != null)
             upgradeTimerSection.SetActive(showTimer);
 
         if (showRepairButton)
         {
-            if (repairButton != null)
-                repairButton.interactable = ruinedBuilding.CanAfford;
-
-            if (repairButtonText != null)
-            {
-                string repairLabel = ruinedBuilding.RepairCost == 0 ? "Repair (Free)" : $"Repair ({ruinedBuilding.RepairCost}$)";
-
-                if (!ruinedBuilding.MeetsWaveRequirement)
-                {
-                    repairButtonText.text =
-                        $"{repairLabel}\n" +
-                        $"Unlocks after wave {ruinedBuilding.MinimumRequiredCompletedWaves} " +
-                        $"({ruinedBuilding.CompletedWaves}/" +
-                        $"{ruinedBuilding.MinimumRequiredCompletedWaves})";
-                }
-                else if (!ruinedBuilding.MeetsResortLevelRequirement)
-                {
-                    repairButtonText.text =
-                        $"{repairLabel}\n" +
-                        $"Requires Resort Level {ruinedBuilding.MinimumRequiredResortLevel}";
-                }
-                else
-                {
-                    repairButtonText.text =
-                        repairLabel +
-                        BuildMissingCoinsLine(ruinedBuilding.RepairCost);
-                }
-            }
+            RefreshRepairPrice();
         }
         else if (showUpgradeButton)
         {
-            if (repairButton != null)
-                repairButton.interactable = buildingUpgrade.CanAfford;
-
-            if (repairButtonText != null)
-            {
-                string upgradeLabel =
-                    $"Upgrade Lv. {buildingUpgrade.CurrentLevel + 1}";
-                string costLabel = $"{buildingUpgrade.NextLevelCost} Coins";
-
-                if (buildingUpgrade.MeetsResortLevelRequirement)
-                {
-                    string benefit = serviceBuilding != null
-                        ? $"Capacity: {serviceBuilding.Seats} -> {buildingUpgrade.NextLevelCapacity}\n"
-                        : "Dock and ship upgrade\n";
-
-                    repairButtonText.text =
-                        $"{upgradeLabel}\n" +
-                        benefit +
-                        costLabel +
-                        BuildMissingCoinsLine(buildingUpgrade.NextLevelCost);
-                }
-                else
-                {
-                    repairButtonText.text =
-                        $"{upgradeLabel}\n" +
-                        $"Requires Resort Level {buildingUpgrade.MinimumRequiredResortLevel}\n" +
-                        costLabel;
-                }
-            }
+            RefreshUpgradePrice();
         }
 
         RefreshUpgradeTimerUI();
     }
 
-    // SCRUM-43: Extra button line with the Coins still needed.
-    // Empty when the player can afford the cost.
-    private string BuildMissingCoinsLine(int cost)
+    private void RefreshRepairPrice()
     {
-        if (coinsManager == null)
-            return string.Empty;
+        int coinCost = ruinedBuilding.RepairCost;
+        int resourceCost = GetRepairResourceCost();
 
-        int missing = coinsManager.GetMissingCoins(cost);
+        if (repairButton != null)
+        {
+            repairButton.interactable = ruinedBuilding.CanAfford &&
+                BuildingPrices.HasEnoughResources(resourcesManager, resourceCost);
+        }
 
-        return missing > 0
-            ? $"\n<color=#E85A54>Need {missing} more Coins</color>"
-            : string.Empty;
+        if (repairButtonText == null)
+            return;
+
+        string repairLabel = $"Repair ({BuildingPrices.FormatCost(coinCost, resourceCost)})";
+
+        if (!ruinedBuilding.MeetsWaveRequirement)
+        {
+            int requiredWaves = ruinedBuilding.MinimumRequiredCompletedWaves;
+            repairButtonText.text =
+                $"{repairLabel}\nUnlocks after wave {requiredWaves} " +
+                $"({ruinedBuilding.CompletedWaves}/{requiredWaves})";
+        }
+        else if (!ruinedBuilding.MeetsResortLevelRequirement)
+        {
+            repairButtonText.text =
+                $"{repairLabel}\nRequires Resort Level {ruinedBuilding.MinimumRequiredResortLevel}";
+        }
+        else
+        {
+            repairButtonText.text = repairLabel + BuildMissingPriceLine(coinCost, resourceCost);
+        }
     }
 
-    // --------------------------------------------------
-    // UPGRADE TIMER AND SKIP COST
-    // --------------------------------------------------
+    private void RefreshUpgradePrice()
+    {
+        int coinCost = buildingUpgrade.NextLevelCost;
+        int resourceCost = GetUpgradeResourceCost();
 
-    // Shared timer: the same serialized references work for Repair and Upgrade.
+        if (repairButton != null)
+        {
+            repairButton.interactable = buildingUpgrade.CanAfford &&
+                BuildingPrices.HasEnoughResources(resourcesManager, resourceCost);
+        }
+
+        if (repairButtonText == null)
+            return;
+
+        string upgradeLabel = $"Upgrade Lv. {buildingUpgrade.CurrentLevel + 1}";
+        string costLabel = BuildingPrices.FormatCost(coinCost, resourceCost);
+
+        if (buildingUpgrade.MeetsResortLevelRequirement)
+        {
+            string benefit = serviceBuilding != null
+                ? $"Capacity: {serviceBuilding.Seats} -> {buildingUpgrade.NextLevelCapacity}"
+                : "Dock and ship upgrade";
+
+            repairButtonText.text =
+                $"{upgradeLabel}\n{benefit}\n{costLabel}" +
+                BuildMissingPriceLine(coinCost, resourceCost);
+        }
+        else
+        {
+            repairButtonText.text =
+                $"{upgradeLabel}\nRequires Resort Level {buildingUpgrade.MinimumRequiredResortLevel}\n{costLabel}";
+        }
+    }
+
+    private string BuildMissingPriceLine(int coinCost, int resourceCost)
+    {
+        int missingCoins = coinsManager != null ? coinsManager.GetMissingCoins(coinCost) : coinCost;
+        int resourceBalance = resourcesManager != null ? resourcesManager.CurrentResources : 0;
+        int missingResources = Mathf.Max(0, resourceCost - resourceBalance);
+
+        return BuildingPrices.FormatMissingCost(missingCoins, missingResources);
+    }
+
     private void RefreshUpgradeTimerUI()
     {
-        bool isRepairing = ruinedBuilding != null &&
-            ruinedBuilding.IsRepairing;
-
-        bool isUpgrading = !isRepairing &&
-            ruinedBuilding == null &&
-            buildingUpgrade != null &&
-            buildingUpgrade.IsUpgrading;
-
+        bool isRepairing = ruinedBuilding != null && ruinedBuilding.IsRepairing;
+        bool isUpgrading = !isRepairing && ruinedBuilding == null &&
+            buildingUpgrade != null && buildingUpgrade.IsUpgrading;
         bool shouldShow = isRepairing || isUpgrading;
 
         if (upgradeTimerSection != null)
@@ -1061,8 +909,7 @@ public class BuildingWorkersUI : MonoBehaviour
         else
         {
             if (upgradeTimerTitle != null)
-                upgradeTimerTitle.text =
-                    $"Upgrading to Level {buildingUpgrade.UpgradingToLevel}";
+                upgradeTimerTitle.text = $"Upgrading to Level {buildingUpgrade.UpgradingToLevel}";
 
             remaining = buildingUpgrade.UpgradeRemainingTime;
             progress = buildingUpgrade.UpgradeProgress;
@@ -1075,41 +922,28 @@ public class BuildingWorkersUI : MonoBehaviour
         int seconds = totalSeconds % 60;
 
         if (upgradeTimerText != null)
-            upgradeTimerText.text =
-                $"Remaining {minutes:00}:{seconds:00}";
+            upgradeTimerText.text = $"Remaining {minutes:00}:{seconds:00}";
 
         if (upgradeProgressFill != null)
             upgradeProgressFill.fillAmount = progress;
 
         if (skipUpgradeButtonText != null)
-            skipUpgradeButtonText.text =
-                $"{actionLabel} - {gemCost} " +
-                (gemCost == 1 ? "Gem" : "Gems");
+            skipUpgradeButtonText.text = $"{actionLabel} - {gemCost} " + (gemCost == 1 ? "Gem" : "Gems");
 
         if (skipUpgradeButton != null)
         {
             skipUpgradeButton.gameObject.SetActive(true);
             skipUpgradeButton.interactable =
-                gemsManager != null &&
-                gemCost > 0 &&
-                gemsManager.HasEnoughGems(gemCost);
+                gemsManager != null && gemCost > 0 && gemsManager.HasEnoughGems(gemCost);
         }
     }
 
-    // --------------------------------------------------
-    // ENERGY BOOST
-    // --------------------------------------------------
-
     private void HandleEnergyBoostClicked()
     {
-        // No free activation: opening the shared confirmation
-        // is the only action performed by this button.
         OpenEnergyBoostConfirmation();
     }
 
-    private void HandleEnergyBoostStateChanged(
-        ServiceBuilding building,
-        bool isActive)
+    private void HandleEnergyBoostStateChanged(ServiceBuilding building, bool isActive)
     {
         if (building != serviceBuilding)
             return;
@@ -1120,45 +954,28 @@ public class BuildingWorkersUI : MonoBehaviour
 
     private void RefreshEnergyBoostUI()
     {
-        bool hasValidBuilding =
-            ruinedBuilding == null &&
-            workerAssignment != null &&
-            serviceBuilding != null;
+        bool hasValidBuilding = ruinedBuilding == null &&
+            workerAssignment != null && serviceBuilding != null;
 
         if (energyBoostSection != null)
-        {
             energyBoostSection.SetActive(hasValidBuilding);
-        }
 
         if (!hasValidBuilding)
         {
             if (energyBoostButton != null)
-            {
                 energyBoostButton.interactable = false;
-            }
 
             if (energyBoostButtonText != null)
-            {
-                energyBoostButtonText.text =
-                    "Energy Boost Unavailable";
-            }
+                energyBoostButtonText.text = "Energy Boost Unavailable";
 
             RefreshEnergyBoostTimerUI();
             return;
         }
 
-        bool isBoosted =
-            serviceBuilding.IsEnergyBoostActive;
-
-        bool usedToday =
-            serviceBuilding.HasUsedEnergyBoostToday;
-
-        DayStateManager currentDayManager =
-            DayStateManager.Instance;
-
-        bool hasValidDay =
-            currentDayManager != null &&
-            currentDayManager.CurrentDay > 0;
+        bool isBoosted = serviceBuilding.IsEnergyBoostActive;
+        bool usedToday = serviceBuilding.HasUsedEnergyBoostToday;
+        DayStateManager currentDayManager = DayStateManager.Instance;
+        bool hasValidDay = currentDayManager != null && currentDayManager.CurrentDay > 0;
 
         bool canActivate =
             serviceBuilding.CanActivateEnergyBoost &&
@@ -1166,42 +983,29 @@ public class BuildingWorkersUI : MonoBehaviour
             gemsManager.HasEnoughGems(serviceBuilding.EnergyBoostGemCost);
 
         if (energyBoostButton != null)
-        {
             energyBoostButton.interactable = canActivate;
-        }
 
         if (energyBoostButtonText != null)
         {
             if (isBoosted)
             {
-                float remaining = Mathf.Max(
-                    0f,
-                    serviceBuilding.EnergyBoostRemainingTime
-                );
-
-                energyBoostButtonText.text =
-                    $"Energy Boost Active ({remaining:0.0}s)";
+                float remaining = Mathf.Max(0f, serviceBuilding.EnergyBoostRemainingTime);
+                energyBoostButtonText.text = $"Energy Boost Active ({remaining:0.0}s)";
             }
             else if (usedToday)
             {
-                energyBoostButtonText.text =
-                    "Energy Boost Used Today";
+                energyBoostButtonText.text = "Energy Boost Used Today";
             }
-            else if (!serviceBuilding.isActiveAndEnabled ||
-                     !serviceBuilding.CanOperate ||
-                     !hasValidDay)
+            else if (!serviceBuilding.isActiveAndEnabled || !serviceBuilding.CanOperate || !hasValidDay)
             {
-                energyBoostButtonText.text =
-                    "Energy Boost Unavailable";
+                energyBoostButtonText.text = "Energy Boost Unavailable";
             }
             else
             {
                 int cost = serviceBuilding.EnergyBoostGemCost;
                 energyBoostButtonText.text =
-                    $"Energy Boost " +
-                    $"(x{serviceBuilding.EnergyBoostMultiplier:0.00}, " +
-                    $"{serviceBuilding.EnergyBoostDuration:0}s) - " +
-                    $"{cost} {(cost == 1 ? "Gem" : "Gems")}";
+                    $"Energy Boost (x{serviceBuilding.EnergyBoostMultiplier:0.00}, " +
+                    $"{serviceBuilding.EnergyBoostDuration:0}s) - {cost} {(cost == 1 ? "Gem" : "Gems")}";
             }
         }
 
@@ -1210,57 +1014,35 @@ public class BuildingWorkersUI : MonoBehaviour
 
     private void RefreshEnergyBoostTimerUI()
     {
-        bool shouldShowTimer =
-            ruinedBuilding == null &&
-            serviceBuilding != null &&
-            serviceBuilding.IsEnergyBoostActive;
+        bool shouldShowTimer = ruinedBuilding == null &&
+            serviceBuilding != null && serviceBuilding.IsEnergyBoostActive;
 
         if (energyBoostTimerPanel != null)
-        {
-            energyBoostTimerPanel.SetActive(
-                shouldShowTimer
-            );
-        }
+            energyBoostTimerPanel.SetActive(shouldShowTimer);
 
         if (!shouldShowTimer)
         {
             if (energyBoostTimerText != null)
-            {
                 energyBoostTimerText.text = "00:00";
-            }
 
             if (energyBoostTimerFill != null)
             {
                 energyBoostTimerFill.fillAmount = 0f;
                 energyBoostTimerFill.color = timerHighColor;
             }
-
             return;
         }
 
-        float remaining = Mathf.Max(
-            0f,
-            serviceBuilding.EnergyBoostRemainingTime
-        );
-
-        float duration = Mathf.Max(
-            0.1f,
-            serviceBuilding.EnergyBoostDuration
-        );
-
-        int remainingSeconds = Mathf.CeilToInt(remaining);
-        int minutes = remainingSeconds / 60;
-        int seconds = remainingSeconds % 60;
+        float remaining = Mathf.Max(0f, serviceBuilding.EnergyBoostRemainingTime);
+        float duration = Mathf.Max(0.01f, serviceBuilding.EnergyBoostDuration);
+        int totalSeconds = Mathf.CeilToInt(remaining);
+        int minutes = totalSeconds / 60;
+        int seconds = totalSeconds % 60;
 
         if (energyBoostTimerText != null)
-        {
-            energyBoostTimerText.text =
-                $"{minutes:00}:{seconds:00}";
-        }
+            energyBoostTimerText.text = $"{minutes:00}:{seconds:00}";
 
-        float progress = Mathf.Clamp01(
-            remaining / duration
-        );
+        float progress = Mathf.Clamp01(remaining / duration);
 
         if (energyBoostTimerFill != null)
         {
@@ -1268,88 +1050,59 @@ public class BuildingWorkersUI : MonoBehaviour
 
             if (progress > highTimeThreshold)
             {
-                energyBoostTimerFill.color =
-                    timerHighColor;
+                energyBoostTimerFill.color = timerHighColor;
             }
             else if (progress > lowTimeThreshold)
             {
-                energyBoostTimerFill.color =
-                    timerMediumColor;
+                energyBoostTimerFill.color = timerMediumColor;
             }
             else
             {
-                energyBoostTimerFill.color =
-                    timerLowColor;
+                energyBoostTimerFill.color = timerLowColor;
             }
         }
     }
-
-    // --------------------------------------------------
-    // BUILDING EVENTS
-    // --------------------------------------------------
 
     private void SubscribeToBuildingEvents()
     {
         if (workerAssignment != null)
         {
-            workerAssignment.OnWorkersChanged -=
-                HandleWorkersChanged;
-
-            workerAssignment.OnWorkersChanged +=
-                HandleWorkersChanged;
+            workerAssignment.OnWorkersChanged -= HandleWorkersChanged;
+            workerAssignment.OnWorkersChanged += HandleWorkersChanged;
         }
 
         if (serviceBuilding != null)
         {
-            serviceBuilding.OnServiceStateChanged -=
-                HandleServiceStateChanged;
+            serviceBuilding.OnServiceStateChanged -= HandleServiceStateChanged;
+            serviceBuilding.OnServiceStateChanged += HandleServiceStateChanged;
 
-            serviceBuilding.OnServiceStateChanged +=
-                HandleServiceStateChanged;
+            serviceBuilding.OnPerformanceChanged -= HandlePerformanceChanged;
+            serviceBuilding.OnPerformanceChanged += HandlePerformanceChanged;
 
-            serviceBuilding.OnPerformanceChanged -=
-                HandlePerformanceChanged;
-
-            serviceBuilding.OnPerformanceChanged +=
-                HandlePerformanceChanged;
-
-            serviceBuilding.OnEnergyBoostStateChanged -=
-                HandleEnergyBoostStateChanged;
-
-            serviceBuilding.OnEnergyBoostStateChanged +=
-                HandleEnergyBoostStateChanged;
+            serviceBuilding.OnEnergyBoostStateChanged -= HandleEnergyBoostStateChanged;
+            serviceBuilding.OnEnergyBoostStateChanged += HandleEnergyBoostStateChanged;
         }
     }
 
     private void UnsubscribeFromBuildingEvents()
     {
         if (workerAssignment != null)
-        {
-            workerAssignment.OnWorkersChanged -=
-                HandleWorkersChanged;
-        }
+            workerAssignment.OnWorkersChanged -= HandleWorkersChanged;
 
         if (serviceBuilding != null)
         {
-            serviceBuilding.OnServiceStateChanged -=
-                HandleServiceStateChanged;
-
-            serviceBuilding.OnPerformanceChanged -=
-                HandlePerformanceChanged;
-
-            serviceBuilding.OnEnergyBoostStateChanged -=
-                HandleEnergyBoostStateChanged;
+            serviceBuilding.OnServiceStateChanged -= HandleServiceStateChanged;
+            serviceBuilding.OnPerformanceChanged -= HandlePerformanceChanged;
+            serviceBuilding.OnEnergyBoostStateChanged -= HandleEnergyBoostStateChanged;
         }
     }
 
-    private void HandleWorkersChanged(
-        WorkerAssignment assignment)
+    private void HandleWorkersChanged(WorkerAssignment assignment)
     {
         if (assignment != workerAssignment)
             return;
 
-        if (selectedWorker != null &&
-            !workerAssignment.ContainsWorker(selectedWorker))
+        if (selectedWorker != null && !workerAssignment.ContainsWorker(selectedWorker))
         {
             selectedWorker = null;
         }
@@ -1357,9 +1110,7 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshUI();
     }
 
-    private void HandleServiceStateChanged(
-        ServiceBuilding building,
-        ServiceLoadState newState)
+    private void HandleServiceStateChanged(ServiceBuilding building, ServiceLoadState newState)
     {
         if (building != serviceBuilding)
             return;
@@ -1368,9 +1119,7 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshEnergyBoostUI();
     }
 
-    private void HandlePerformanceChanged(
-        ServiceBuilding building,
-        float newMultiplier)
+    private void HandlePerformanceChanged(ServiceBuilding building, float newMultiplier)
     {
         if (building != serviceBuilding)
             return;
@@ -1378,10 +1127,6 @@ public class BuildingWorkersUI : MonoBehaviour
         RefreshServiceInformation();
         RefreshEnergyBoostUI();
     }
-
-    // --------------------------------------------------
-    // BUILDING SELECTION
-    // --------------------------------------------------
 
     public void SetBuilding(WorkerAssignment newAssignment)
     {
@@ -1401,11 +1146,9 @@ public class BuildingWorkersUI : MonoBehaviour
 
         ruinedBuilding = null;
         workerAssignment = newAssignment;
-
         buildingUpgrade = workerAssignment != null
             ? workerAssignment.GetComponentInParent<BuildingUpgrade>()
             : null;
-
         serviceBuilding = workerAssignment != null
             ? workerAssignment.GetComponent<ServiceBuilding>()
             : null;
@@ -1432,14 +1175,9 @@ public class BuildingWorkersUI : MonoBehaviour
             return;
 
         selectedWorker = worker;
-
         UpdateSelectionVisuals();
 
-        Debug.Log(
-            $"Worker selected for transfer: {worker.WorkerName}",
-            this
-        );
-
+        Debug.Log($"Worker selected for transfer: {worker.WorkerName}", this);
         OnWorkerSelected?.Invoke(worker);
     }
 
@@ -1447,18 +1185,10 @@ public class BuildingWorkersUI : MonoBehaviour
     {
         foreach (WorkerListItemUI item in displayedItems)
         {
-            if (item == null)
-                continue;
-
-            item.SetSelected(
-                item.Worker == selectedWorker
-            );
+            if (item != null)
+                item.SetSelected(item.Worker == selectedWorker);
         }
     }
-
-    // --------------------------------------------------
-    // MAIN PANEL REFRESH
-    // --------------------------------------------------
 
     private void RefreshUI()
     {
@@ -1468,9 +1198,7 @@ public class BuildingWorkersUI : MonoBehaviour
         {
             for (int i = workersList.childCount - 1; i >= 0; i--)
             {
-                GameObject oldItem =
-                    workersList.GetChild(i).gameObject;
-
+                GameObject oldItem = workersList.GetChild(i).gameObject;
                 oldItem.SetActive(false);
                 Destroy(oldItem);
             }
@@ -1481,30 +1209,21 @@ public class BuildingWorkersUI : MonoBehaviour
         if (ruinedBuilding != null)
         {
             if (buildingNameText != null)
-            {
-                buildingNameText.text =
-                    ruinedBuilding.BuildingName;
-            }
+                buildingNameText.text = ruinedBuilding.BuildingName;
 
             if (workerCountText != null)
-            {
                 workerCountText.text = "-";
-            }
 
             if (serviceStatusText != null)
             {
                 serviceStatusText.text = ruinedBuilding.IsRepairing
-                    ? "Status: Repairing" : "Status: Ruined";
-
-                serviceStatusText.color =
-                    new Color(0.55f, 0.58f, 0.61f);
+                    ? "Status: Repairing"
+                    : "Status: Ruined";
+                serviceStatusText.color = new Color(0.55f, 0.58f, 0.61f);
             }
 
             if (serviceSpeedText != null)
-            {
-                serviceSpeedText.text = ruinedBuilding.IsRepairing
-                    ? "Repair in progress" : "Repair to open";
-            }
+                serviceSpeedText.text = ruinedBuilding.IsRepairing ? "Repair in progress" : "Repair to open";
 
             RefreshEnergyBoostUI();
             return;
@@ -1520,9 +1239,7 @@ public class BuildingWorkersUI : MonoBehaviour
             }
 
             if (workerCountText != null)
-            {
                 workerCountText.text = "-";
-            }
 
             RefreshServiceInformation();
             RefreshEnergyBoostUI();
@@ -1531,53 +1248,32 @@ public class BuildingWorkersUI : MonoBehaviour
 
         if (buildingNameText != null)
         {
-            string levelText = buildingUpgrade != null
-                ? $" (Lv {buildingUpgrade.CurrentLevel})"
-                : "";
-
-            buildingNameText.text =
-                $"{workerAssignment.gameObject.name}" +
-                $"{levelText} Workers";
+            string levelText = buildingUpgrade != null ? $" (Lv {buildingUpgrade.CurrentLevel})" : "";
+            buildingNameText.text = $"{workerAssignment.gameObject.name}{levelText} Workers";
         }
 
         if (workerCountText != null)
-        {
-            workerCountText.text =
-                $"{workerAssignment.AssignedWorkerCount}/" +
-                $"{workerAssignment.MaxWorkerSlots}";
-        }
+            workerCountText.text = $"{workerAssignment.AssignedWorkerCount}/{workerAssignment.MaxWorkerSlots}";
 
         RefreshServiceInformation();
         RefreshEnergyBoostUI();
 
-        if (workersList == null ||
-            workerListItemPrefab == null)
+        if (workersList == null || workerListItemPrefab == null)
         {
             return;
         }
 
-        foreach (WorkerData worker in
-                 workerAssignment.AssignedWorkers)
+        foreach (WorkerData worker in workerAssignment.AssignedWorkers)
         {
             if (worker == null)
                 continue;
 
-            GameObject itemObject = Instantiate(
-                workerListItemPrefab,
-                workersList
-            );
-
-            WorkerListItemUI item =
-                itemObject.GetComponent<WorkerListItemUI>();
+            GameObject itemObject = Instantiate(workerListItemPrefab, workersList);
+            WorkerListItemUI item = itemObject.GetComponent<WorkerListItemUI>();
 
             if (item == null)
             {
-                Debug.LogError(
-                    "WorkerListItem prefab is missing " +
-                    "WorkerListItemUI!",
-                    itemObject
-                );
-
+                Debug.LogError("WorkerListItem prefab is missing WorkerListItemUI!", itemObject);
                 Destroy(itemObject);
                 continue;
             }
@@ -1588,10 +1284,6 @@ public class BuildingWorkersUI : MonoBehaviour
 
         UpdateSelectionVisuals();
     }
-
-    // --------------------------------------------------
-    // BUILDING STATISTICS
-    // --------------------------------------------------
 
     private void RefreshServiceInformation()
     {
@@ -1612,57 +1304,37 @@ public class BuildingWorkersUI : MonoBehaviour
         if (serviceBuilding == null)
         {
             if (serviceStatusText != null)
-            {
                 serviceStatusText.text = "Status: N/A";
-            }
 
             if (serviceSpeedText != null)
-            {
                 serviceSpeedText.text = "Speed: N/A";
-            }
 
             return;
         }
 
         if (serviceStatusText != null)
         {
-            serviceStatusText.text =
-                $"Status: {serviceBuilding.CurrentState}";
+            serviceStatusText.text = $"Status: {serviceBuilding.CurrentState}";
 
             switch (serviceBuilding.CurrentState)
             {
                 case ServiceLoadState.Normal:
-                    serviceStatusText.color = new Color(
-                        0.27f, 0.73f, 0.46f
-                    );
+                    serviceStatusText.color = new Color(0.27f, 0.73f, 0.46f);
                     break;
-
                 case ServiceLoadState.Overloaded:
-                    serviceStatusText.color = new Color(
-                        0.91f, 0.35f, 0.33f
-                    );
+                    serviceStatusText.color = new Color(0.91f, 0.35f, 0.36f);
                     break;
-
                 case ServiceLoadState.Inactive:
-                    serviceStatusText.color = new Color(
-                        0.55f, 0.58f, 0.61f
-                    );
+                    serviceStatusText.color = new Color(0.55f, 0.58f, 0.61f);
                     break;
             }
         }
 
         if (serviceSpeedText != null)
         {
-            if (!serviceBuilding.CanOperate)
-            {
-                serviceSpeedText.text = "Speed: 0.00x";
-            }
-            else
-            {
-                serviceSpeedText.text =
-                    $"Speed: " +
-                    $"{serviceBuilding.BuildingPerformanceMultiplier:0.00}x";
-            }
+            serviceSpeedText.text = serviceBuilding.CanOperate
+                ? $"Speed: {serviceBuilding.BuildingPerformanceMultiplier:0.00}x"
+                : "Speed: 0.00x";
         }
     }
 }

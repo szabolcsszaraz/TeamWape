@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/BuildingCatalog.php';
+require_once __DIR__ . '/BuildingPayment.php';
 require_once __DIR__ . '/GardenProgression.php';
 require_once __DIR__ . '/PlayerTransaction.php';
 require_once __DIR__ . '/ResortProgression.php';
@@ -29,21 +30,19 @@ final class BuildingProgression
             if ((int) $progress['resort_level'] < $rules['required_resort_level']) {
                 throw new DomainException('Resort level requirement not met');
             }
-            if ((int) $player['coins'] < $rules['cost']) {
-                throw new DomainException('Not enough coins');
-            }
 
-            $balance = (int) $player['coins'] - $rules['cost'];
-            $stmt = $db->prepare('UPDATE players SET coins = :balance WHERE id = :id');
-            $stmt->execute(['balance' => $balance, 'id' => $playerId]);
+            $balances = BuildingPayment::spend($db, $playerId, $player, $rules);
 
-            if (GardenProgression::supports($buildingKey)) {
-                GardenProgression::applyUpgrade($db, $playerId, $buildingKey, $currentLevel);
-                self::finishBuilding($db, (int) $building['id']);
+            if (GardenProgression::supports($buildingKey) && $rules['duration_seconds'] === 0) {
+                self::finishBuilding($db, $playerId, $buildingKey, $building);
+
                 return [
-                    'status' => 'ok', 'building_key' => $buildingKey, 'coins_remaining' => $balance,
-                    'current_level' => $targetLevel, 'target_level' => $targetLevel, 'duration_seconds' => 0,
-                ];
+                    'status' => 'ok',
+                    'building_key' => $buildingKey,
+                    'current_level' => $targetLevel,
+                    'target_level' => $targetLevel,
+                    'duration_seconds' => 0,
+                ] + $balances;
             }
 
             $stmt = $db->prepare(
@@ -58,11 +57,10 @@ final class BuildingProgression
             return [
                 'status' => 'ok',
                 'building_key' => $buildingKey,
-                'coins_remaining' => $balance,
                 'current_level' => $currentLevel,
                 'target_level' => $targetLevel,
                 'duration_seconds' => $rules['duration_seconds'],
-            ];
+            ] + $balances;
         });
     }
 
@@ -86,6 +84,7 @@ final class BuildingProgression
             $rules = self::upgradeRules($definition, $targetLevel);
             $microsecondsPerGem = $rules['seconds_per_gem'] * 1000000;
             $cost = intdiv($remaining - 1, $microsecondsPerGem) + 1;
+
             if ((int) $player['gems'] < $cost) {
                 throw new DomainException('Not enough gems');
             }
@@ -94,8 +93,9 @@ final class BuildingProgression
             $stmt = $db->prepare('UPDATE players SET gems = :balance WHERE id = :id');
             $stmt->execute(['balance' => $balance, 'id' => $playerId]);
 
-            self::finishBuilding($db, (int) $building['id']);
-            $progress = self::saveXP($db, $playerId, $progress, $rules['xp_reward']);
+            self::finishBuilding($db, $playerId, $buildingKey, $building);
+            $xp = GardenProgression::supports($buildingKey) ? 0 : $rules['xp_reward'];
+            $progress = self::saveXP($db, $playerId, $progress, $xp);
 
             return array_merge([
                 'status' => 'ok',
@@ -103,7 +103,7 @@ final class BuildingProgression
                 'current_level' => $targetLevel,
                 'gems_spent' => $cost,
                 'gems_remaining' => $balance,
-                'xp_reward' => $rules['xp_reward'],
+                'xp_reward' => $xp,
             ], $progress);
         });
     }
@@ -125,12 +125,18 @@ final class BuildingProgression
             if ($buildings) {
                 $catalog = BuildingCatalog::all($db);
                 $xp = 0;
+
                 foreach ($buildings as $building) {
+                    $key = $building['building_key'];
                     $targetLevel = (int) $building['current_level'] + 1;
-                    // Timers from earlier versions may have no matching catalog entry.
-                    $xp += $catalog[$building['building_key']][$targetLevel]['xp_reward'] ?? 0;
-                    self::finishBuilding($db, (int) $building['id']);
+
+                    if (!GardenProgression::supports($key)) {
+                        $xp += $catalog[$key][$targetLevel]['xp_reward'] ?? 0;
+                    }
+
+                    self::finishBuilding($db, $playerId, $key, $building);
                 }
+
                 self::saveXP($db, $playerId, $progress, $xp);
             }
 
@@ -153,7 +159,7 @@ final class BuildingProgression
 
     private static function lockPlayerAndProgress(PDO $db, int $playerId): array
     {
-        $stmt = $db->prepare('SELECT coins, gems FROM players WHERE id = :id FOR UPDATE');
+        $stmt = $db->prepare('SELECT coins, gems, resources FROM players WHERE id = :id FOR UPDATE');
         $stmt->execute(['id' => $playerId]);
         $player = $stmt->fetch();
         if (!$player) {
@@ -183,6 +189,7 @@ final class BuildingProgression
         );
         $stmt->execute(['id' => $playerId, 'building_key' => $key]);
         $building = $stmt->fetch();
+
         if (!$building) {
             throw new DomainException('Building not found');
         }
@@ -190,14 +197,18 @@ final class BuildingProgression
         return $building;
     }
 
-    private static function finishBuilding(PDO $db, int $buildingId): void
+    private static function finishBuilding(PDO $db, int $playerId, string $key, array $building): void
     {
+        if (GardenProgression::supports($key)) {
+            GardenProgression::applyUpgrade($db, $playerId, $key, (int) $building['current_level']);
+        }
+
         $stmt = $db->prepare(
             'UPDATE player_buildings
              SET current_level = current_level + 1, upgrade_ends_at = NULL
              WHERE id = :id'
         );
-        $stmt->execute(['id' => $buildingId]);
+        $stmt->execute(['id' => (int) $building['id']]);
     }
 
     private static function saveXP(PDO $db, int $playerId, array $progress, int $xp): array
@@ -208,6 +219,7 @@ final class BuildingProgression
             (int) $progress['total_xp'],
             $xp
         );
+
         $stmt = $db->prepare(
             'UPDATE player_progress
              SET resort_level = :resort_level, current_xp = :current_xp, total_xp = :total_xp
