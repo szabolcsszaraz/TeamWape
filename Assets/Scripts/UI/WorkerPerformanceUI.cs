@@ -1,16 +1,35 @@
-
+using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 public class WorkerPerformanceUI : MonoBehaviour
 {
+    [Serializable]
+    private struct UpgradePrice
+    {
+        public int coins;
+        public int resources;
+
+        public UpgradePrice(int coins, int resources)
+        {
+            this.coins = coins;
+            this.resources = resources;
+        }
+    }
+
     [Header("Worker")]
     [SerializeField] private WorkerData worker;
 
     [Header("Upgrade Cost")]
     [SerializeField] private PlayerCoinsManager coinsManager;
-    [SerializeField, Min(1)] private int upgradeCoinCost = 100;
+    [SerializeField] private UpgradePrice[] upgradePrices =
+    {
+        new UpgradePrice(100, 0),
+        new UpgradePrice(100, 0),
+        new UpgradePrice(100, 0),
+        new UpgradePrice(100, 0)
+    };
 
     [Header("UI References")]
     [SerializeField] private TMP_Text workerNameText;
@@ -19,13 +38,43 @@ public class WorkerPerformanceUI : MonoBehaviour
     [SerializeField] private Button upgradeButton;
     [SerializeField] private TMP_Text upgradeButtonText;
 
-    private int UpgradeCoinCost => Mathf.Max(1, upgradeCoinCost);
+    private PlayerResourcesManager resourcesManager;
+    private ApiClient apiClient;
+
+    public void GetUpgradePrice(int targetLevel, out int coins, out int resources)
+    {
+        int index = targetLevel - WorkerData.MinPerformanceLevel - 1;
+        UpgradePrice price = upgradePrices != null && index >= 0 && index < upgradePrices.Length
+            ? upgradePrices[index]
+            : new UpgradePrice(100, 0);
+
+        coins = Mathf.Max(0, price.coins);
+        resources = Mathf.Max(0, price.resources);
+    }
+
+    private bool CanAffordUpgrade(int coinCost, int resourceCost)
+    {
+        return coinsManager != null &&
+            coinsManager.HasEnoughCoins(coinCost) &&
+            (resourceCost == 0 ||
+                (apiClient != null &&
+                 resourcesManager != null &&
+                 resourcesManager.CurrentResources >= resourceCost));
+    }
 
     private void OnEnable()
     {
+        resourcesManager = FindFirstObjectByType<PlayerResourcesManager>();
+        apiClient = FindFirstObjectByType<ApiClient>();
+
         if (coinsManager != null)
         {
-            coinsManager.OnCoinsChanged += HandleCoinsChanged;
+            coinsManager.OnCoinsChanged += HandleBalanceChanged;
+        }
+
+        if (resourcesManager != null)
+        {
+            resourcesManager.OnResourcesChanged += HandleBalanceChanged;
         }
 
         if (worker != null)
@@ -45,7 +94,12 @@ public class WorkerPerformanceUI : MonoBehaviour
     {
         if (coinsManager != null)
         {
-            coinsManager.OnCoinsChanged -= HandleCoinsChanged;
+            coinsManager.OnCoinsChanged -= HandleBalanceChanged;
+        }
+
+        if (resourcesManager != null)
+        {
+            resourcesManager.OnResourcesChanged -= HandleBalanceChanged;
         }
 
         if (worker != null)
@@ -87,23 +141,29 @@ public class WorkerPerformanceUI : MonoBehaviour
     public void UpgradeWorker()
     {
         WorkerData workerToUpgrade = worker;
+        if (workerToUpgrade == null || !workerToUpgrade.CanUpgrade())
+        {
+            return;
+        }
+
+        GetUpgradePrice(workerToUpgrade.PerformanceLevel + 1, out int coinCost, out int resourceCost);
+        if (!CanAffordUpgrade(coinCost, resourceCost))
+        {
+            return;
+        }
+
+        if (apiClient != null)
+        {
+            if (apiClient.CanSendPlayerAction)
+            {
+                apiClient.UpgradeWorker(workerToUpgrade.WorkerKey);
+            }
+
+            return;
+        }
+
         PlayerCoinsManager wallet = coinsManager;
-        int cost = UpgradeCoinCost;
-
-        if (workerToUpgrade == null || wallet == null || !workerToUpgrade.CanUpgrade())
-        {
-            return;
-        }
-
-        ApiClient api = FindFirstObjectByType<ApiClient>();
-        if (api != null)
-        {
-            if (api.CanSendPlayerAction && wallet.HasEnoughCoins(cost))
-                api.UpgradeWorker(workerToUpgrade.WorkerKey);
-            return;
-        }
-
-        if (!wallet.TrySpendCoins(cost))
+        if (!wallet.TrySpendCoins(coinCost))
         {
             RefreshUpgradeButton();
             return;
@@ -111,11 +171,11 @@ public class WorkerPerformanceUI : MonoBehaviour
 
         if (workerToUpgrade == null || !workerToUpgrade.UpgradePerformance())
         {
-            wallet.AddCoins(cost);
+            wallet.AddCoins(coinCost);
         }
     }
 
-    private void HandleCoinsChanged(int currentCoins)
+    private void HandleBalanceChanged(int currentBalance)
     {
         RefreshUpgradeButton();
     }
@@ -134,7 +194,6 @@ public class WorkerPerformanceUI : MonoBehaviour
                 performanceMultiplierText.text = "Performance: -";
 
             RefreshUpgradeButton();
-
             return;
         }
 
@@ -146,8 +205,7 @@ public class WorkerPerformanceUI : MonoBehaviour
         if (performanceLevelText != null)
         {
             performanceLevelText.text =
-                $"Level {worker.PerformanceLevel} / " +
-                $"{WorkerData.MaxPerformanceLevel}";
+                $"Level {worker.PerformanceLevel} / {WorkerData.MaxPerformanceLevel}";
         }
 
         if (performanceMultiplierText != null)
@@ -161,20 +219,39 @@ public class WorkerPerformanceUI : MonoBehaviour
 
     private void RefreshUpgradeButton()
     {
-        int cost = UpgradeCoinCost;
         bool canUpgrade = worker != null && worker.CanUpgrade();
+        int coinCost = 0;
+        int resourceCost = 0;
+
+        if (canUpgrade)
+        {
+            GetUpgradePrice(worker.PerformanceLevel + 1, out coinCost, out resourceCost);
+        }
 
         if (upgradeButton != null)
         {
-            upgradeButton.interactable =
-                canUpgrade && coinsManager != null && coinsManager.HasEnoughCoins(cost);
+            upgradeButton.interactable = canUpgrade && CanAffordUpgrade(coinCost, resourceCost);
         }
 
         if (upgradeButtonText != null)
         {
-            upgradeButtonText.text = worker != null && worker.IsMaxLevel
-                ? "Max Level"
-                : $"Upgrade ({cost} Coins)";
+            upgradeButtonText.text = worker == null
+                ? "Upgrade"
+                : canUpgrade
+                    ? $"Upgrade ({FormatPrice(coinCost, resourceCost)})"
+                    : "Max Level";
         }
+    }
+
+    private static string FormatPrice(int coins, int resources)
+    {
+        if (coins == 0)
+        {
+            return resources == 0 ? "Free" : $"{resources} Resources";
+        }
+
+        return resources == 0
+            ? $"{coins} Coins"
+            : $"{coins} Coins + {resources} Resources";
     }
 }

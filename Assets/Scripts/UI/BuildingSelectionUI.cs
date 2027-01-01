@@ -1,4 +1,3 @@
-
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -26,32 +25,50 @@ public class BuildingSelectionUI : MonoBehaviour
 
     private WorkerAssignment selectedBuilding;
     private ProductionBuildingPanel productionBuildingPanel;
+    private TouchCameraPan touchCamera;
 
-    private void Start()
+    private void OnEnable()
     {
         if (worldCamera == null)
         {
             worldCamera = Camera.main;
         }
 
-        if (buildingWorkersUI == null &&
-            buildingWorkersPanel != null)
+        if (worldCamera != null)
         {
-            buildingWorkersUI =
-                buildingWorkersPanel.GetComponent<BuildingWorkersUI>();
+            touchCamera = worldCamera.GetComponent<TouchCameraPan>();
+        }
+
+        if (touchCamera != null)
+        {
+            touchCamera.WorldTapped += SelectBuildingAt;
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (touchCamera != null)
+        {
+            touchCamera.WorldTapped -= SelectBuildingAt;
+        }
+    }
+
+    private void Start()
+    {
+        if (buildingWorkersUI == null && buildingWorkersPanel != null)
+        {
+            buildingWorkersUI = buildingWorkersPanel.GetComponent<BuildingWorkersUI>();
         }
 
         if (buildingWorkersUI != null)
         {
-            buildingWorkersUI.OnWorkerSelected +=
-                HandleWorkerSelected;
+            buildingWorkersUI.OnWorkerSelected += HandleWorkerSelected;
             buildingWorkersUI.OnWorkerDetailsRequested += ShowWorkerPerformance;
         }
 
         if (buildingWorkersPanel != null)
         {
-            productionBuildingPanel =
-                buildingWorkersPanel.GetComponent<ProductionBuildingPanel>();
+            productionBuildingPanel = buildingWorkersPanel.GetComponent<ProductionBuildingPanel>();
             buildingWorkersPanel.SetActive(false);
         }
 
@@ -62,8 +79,7 @@ public class BuildingSelectionUI : MonoBehaviour
     {
         if (buildingWorkersUI != null)
         {
-            buildingWorkersUI.OnWorkerSelected -=
-                HandleWorkerSelected;
+            buildingWorkersUI.OnWorkerSelected -= HandleWorkerSelected;
             buildingWorkersUI.OnWorkerDetailsRequested -= ShowWorkerPerformance;
         }
     }
@@ -86,26 +102,25 @@ public class BuildingSelectionUI : MonoBehaviour
     private bool TryGetPointerDown(out Vector2 position)
     {
         position = Vector2.zero;
+        bool cameraHandlesTouch = touchCamera != null && touchCamera.isActiveAndEnabled;
 
 #if ENABLE_INPUT_SYSTEM
-        if (Touchscreen.current != null &&
+        if (!cameraHandlesTouch &&
+            Touchscreen.current != null &&
             Touchscreen.current.primaryTouch.press.wasPressedThisFrame)
         {
-            position =
-                Touchscreen.current.primaryTouch.position.ReadValue();
-
+            position = Touchscreen.current.primaryTouch.position.ReadValue();
             return true;
         }
 
-        if (Mouse.current != null &&
-            Mouse.current.leftButton.wasPressedThisFrame)
+        if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
         {
             position = Mouse.current.position.ReadValue();
-
             return true;
         }
 #elif ENABLE_LEGACY_INPUT_MANAGER
-        if (Input.touchCount > 0 &&
+        if (!cameraHandlesTouch &&
+            Input.touchCount > 0 &&
             Input.GetTouch(0).phase == TouchPhase.Began)
         {
             position = Input.GetTouch(0).position;
@@ -129,14 +144,12 @@ public class BuildingSelectionUI : MonoBehaviour
             return false;
         }
 
-        PointerEventData pointerData =
-            new PointerEventData(EventSystem.current)
-            {
-                position = position
-            };
+        var pointerData = new PointerEventData(EventSystem.current)
+        {
+            position = position
+        };
 
         List<RaycastResult> results = new();
-
         EventSystem.current.RaycastAll(pointerData, results);
 
         foreach (var result in results)
@@ -149,6 +162,7 @@ public class BuildingSelectionUI : MonoBehaviour
                 continue;
             return true;
         }
+
         return false;
     }
 
@@ -196,6 +210,7 @@ public class BuildingSelectionUI : MonoBehaviour
             limit = depth;
             nearest = model;
         }
+
         return nearest;
     }
 
@@ -207,13 +222,12 @@ public class BuildingSelectionUI : MonoBehaviour
         }
 
         Ray ray = worldCamera.ScreenPointToRay(position);
-
         Transform target = FindBuilding(ray);
+
         if (target != null)
         {
             // Ruined buildings open the panel in repair mode.
-            BuildingRepair repair =
-                target.GetComponentInParent<BuildingRepair>();
+            BuildingRepair repair = target.GetComponentInParent<BuildingRepair>();
 
             if (repair != null && !repair.IsRepaired)
             {
@@ -221,9 +235,7 @@ public class BuildingSelectionUI : MonoBehaviour
                 return;
             }
 
-            GardenProduction production =
-                target.GetComponentInParent<GardenProduction>();
-
+            GardenProduction production = target.GetComponentInParent<GardenProduction>();
             if (production != null && productionBuildingPanel != null)
             {
                 if (selectedWorker == null)
@@ -234,9 +246,7 @@ public class BuildingSelectionUI : MonoBehaviour
                 return;
             }
 
-            WorkerAssignment building =
-                target.GetComponentInParent<WorkerAssignment>();
-
+            WorkerAssignment building = target.GetComponentInParent<WorkerAssignment>();
             if (building != null)
             {
                 SelectBuilding(building);
@@ -353,8 +363,7 @@ public class BuildingSelectionUI : MonoBehaviour
             return;
         }
 
-        WorkerAssignment currentBuilding =
-            WorkerAssignment.GetWorkerBuilding(worker);
+        WorkerAssignment currentBuilding = WorkerAssignment.GetWorkerBuilding(worker);
 
         if (currentBuilding == null)
         {
@@ -397,7 +406,6 @@ public class BuildingSelectionUI : MonoBehaviour
         }
 
         targetBuilding = building;
-
         TransferSelectedWorker();
     }
 
@@ -408,6 +416,7 @@ public class BuildingSelectionUI : MonoBehaviour
             sourceBuilding == null ||
             targetBuilding == null)
         {
+            CancelTransfer();
             return;
         }
 
@@ -416,7 +425,7 @@ public class BuildingSelectionUI : MonoBehaviour
         if (!sourceBuilding.ContainsWorker(selectedWorker))
         {
             Debug.LogWarning(
-                $"{selectedWorker.WorkerName} is no longer " +
+                $"{selectedWorker.WorkerName}: Worker is no longer " +
                 $"assigned to {sourceBuilding.name}.",
                 this
             );
@@ -454,7 +463,6 @@ public class BuildingSelectionUI : MonoBehaviour
         }
 
         WorkerData workerToMove = selectedWorker;
-
         WorkerAssignment originalBuilding = sourceBuilding;
         WorkerAssignment destinationBuilding = targetBuilding;
 
@@ -477,15 +485,13 @@ public class BuildingSelectionUI : MonoBehaviour
 
         if (!added)
         {
-            // Restore the original assignment if the destination rejected the worker.
+            // Restore the original assignment if the target rejected the worker.
             bool restored = originalBuilding.AddWorker(workerToMove);
-
             if (!restored)
             {
                 Debug.LogError(
-                    $"Transfer failed and could not restore " +
-                    $"{workerToMove.WorkerName} to " +
-                    $"{originalBuilding.name}!",
+                    $"Transfer failed and could not restore {workerToMove.WorkerName} " +
+                    $"to {originalBuilding.name}.",
                     this
                 );
             }
@@ -496,15 +502,12 @@ public class BuildingSelectionUI : MonoBehaviour
 
         Debug.Log(
             $"Worker transferred successfully: " +
-            $"{workerToMove.WorkerName} " +
-            $"from {originalBuilding.name} " +
-            $"to {destinationBuilding.name}.",
+            $"{workerToMove.WorkerName} from " +
+            $"{originalBuilding.name} to {destinationBuilding.name}.",
             this
         );
 
-        // Finish the transfer.
         CancelTransfer();
-
         ShowBuildingPanel(destinationBuilding);
     }
 
@@ -521,7 +524,6 @@ public class BuildingSelectionUI : MonoBehaviour
         CancelTransfer();
 
         selectedBuilding = null;
-
         if (buildingWorkersPanel != null)
         {
             buildingWorkersPanel.SetActive(false);

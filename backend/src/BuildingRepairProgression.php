@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/ResortProgression.php';
 require_once __DIR__ . '/BuildingCatalog.php';
+require_once __DIR__ . '/BuildingPayment.php';
 require_once __DIR__ . '/PlayerTransaction.php';
 
 final class BuildingRepairProgression
@@ -17,8 +18,14 @@ final class BuildingRepairProgression
         if (!isset($config[$buildingKey]['repair'])) {
             throw new DomainException('Building repair is not configured');
         }
+
         $rules = $config[$buildingKey]['repair'];
-        foreach (['cost', 'duration_seconds', 'xp_reward', 'required_resort_level', 'required_completed_waves', 'seconds_per_gem'] as $name) {
+        $fields = [
+            'cost', 'resource_cost', 'duration_seconds', 'xp_reward',
+            'required_resort_level', 'required_completed_waves', 'seconds_per_gem',
+        ];
+
+        foreach ($fields as $name) {
             if (!isset($rules[$name]) || !is_int($rules[$name]) || $rules[$name] < 0) {
                 throw new RuntimeException('Invalid repair configuration: ' . $name);
             }
@@ -26,15 +33,17 @@ final class BuildingRepairProgression
         if ($rules['required_resort_level'] < 1 || $rules['seconds_per_gem'] < 1) {
             throw new RuntimeException('Invalid repair requirements');
         }
+
         return $rules;
     }
 
     private static function lockPlayer(PDO $db, int $playerId): array
     {
-        $stmt = $db->prepare('SELECT coins, gems FROM players WHERE id = :id FOR UPDATE');
+        $stmt = $db->prepare('SELECT coins, gems, resources FROM players WHERE id = :id FOR UPDATE');
         $stmt->execute(['id' => $playerId]);
         $player = $stmt->fetch();
         if (!$player) throw new DomainException('Player not found');
+
         return $player;
     }
 
@@ -44,6 +53,7 @@ final class BuildingRepairProgression
         $stmt->execute(['id' => $playerId]);
         $progress = $stmt->fetch();
         if (!$progress) throw new DomainException('Player progression not found');
+
         return $progress;
     }
 
@@ -53,23 +63,28 @@ final class BuildingRepairProgression
         $stmt->execute(['id' => $playerId, 'building_key' => $key]);
         $building = $stmt->fetch();
         if (!$building) throw new DomainException('Building not found');
+
         return $building;
     }
 
     private static function awardXP(PDO $db, int $playerId, array $progress, int $xp): array
     {
         $new = ResortProgression::calculateAfterReward(
-            (int) $progress['resort_level'], (int) $progress['current_xp'],
-            (int) $progress['total_xp'], $xp
+            (int) $progress['resort_level'],
+            (int) $progress['current_xp'],
+            (int) $progress['total_xp'],
+            $xp
         );
         $stmt = $db->prepare('UPDATE player_progress SET resort_level=:level, current_xp=:xp, total_xp=:total WHERE player_id=:id');
         $stmt->execute(['level' => $new['resort_level'], 'xp' => $new['current_xp'], 'total' => $new['total_xp'], 'id' => $playerId]);
+
         return $new;
     }
 
     public static function startRepair(PDO $db, int $playerId, string $buildingKey): array
     {
         $rules = self::rules($db, $buildingKey);
+
         return PlayerTransaction::run($db, static function () use ($db, $playerId, $buildingKey, $rules) {
             $player = self::lockPlayer($db, $playerId);
             $progress = self::lockProgress($db, $playerId);
@@ -87,26 +102,26 @@ final class BuildingRepairProgression
             if ((int) $progress['last_completed_wave'] < $rules['required_completed_waves']) {
                 throw new DomainException('Wave requirement not met');
             }
-            if ((int) $player['coins'] < $rules['cost']) {
-                throw new DomainException('Not enough coins');
-            }
-            $stmt = $db->prepare('UPDATE players SET coins=coins-:cost WHERE id=:id');
-            $stmt->execute(['cost' => $rules['cost'], 'id' => $playerId]);
+
+            $balances = BuildingPayment::spend($db, $playerId, $player, $rules);
+
             $stmt = $db->prepare("UPDATE player_buildings SET repair_status='in_progress', repair_ends_at=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL :duration SECOND) WHERE id=:id");
             $stmt->bindValue(':duration', $rules['duration_seconds'], PDO::PARAM_INT);
             $stmt->bindValue(':id', (int) $building['id'], PDO::PARAM_INT);
             $stmt->execute();
+
             return [
-                'status' => 'ok', 'building_key' => $buildingKey,
-                'coins_remaining' => (int) $player['coins'] - $rules['cost'],
-                'duration_seconds' => $rules['duration_seconds']
-            ];
+                'status' => 'ok',
+                'building_key' => $buildingKey,
+                'duration_seconds' => $rules['duration_seconds'],
+            ] + $balances;
         });
     }
 
     public static function skipRepairWithGems(PDO $db, int $playerId, string $buildingKey): array
     {
         $rules = self::rules($db, $buildingKey);
+
         return PlayerTransaction::run($db, static function () use ($db, $playerId, $buildingKey, $rules) {
             $player = self::lockPlayer($db, $playerId);
             $progress = self::lockProgress($db, $playerId);
@@ -128,11 +143,12 @@ final class BuildingRepairProgression
             $stmt = $db->prepare("UPDATE player_buildings SET repair_status='completed', repair_ends_at=NULL WHERE id=:id");
             $stmt->execute(['id' => $building['id']]);
             $newProgress = self::awardXP($db, $playerId, $progress, $rules['xp_reward']);
+
             return array_merge([
                 'status' => 'ok', 'building_key' => $buildingKey,
                 'gems_spent' => $gemCost,
                 'gems_remaining' => (int) $player['gems'] - $gemCost,
-                'xp_reward' => $rules['xp_reward']
+                'xp_reward' => $rules['xp_reward'],
             ], $newProgress);
         });
     }
@@ -140,6 +156,7 @@ final class BuildingRepairProgression
     public static function completeFinishedRepairs(PDO $db, int $playerId): int
     {
         $config = BuildingCatalog::all($db);
+
         return PlayerTransaction::run($db, static function () use ($db, $playerId, $config) {
             self::lockPlayer($db, $playerId);
             $progress = self::lockProgress($db, $playerId);
@@ -150,6 +167,7 @@ final class BuildingRepairProgression
             $xp = (int) $progress['current_xp'];
             $total = (int) $progress['total_xp'];
             $stmt = $db->prepare("UPDATE player_buildings SET repair_status='completed', repair_ends_at=NULL WHERE id=:id");
+
             foreach ($buildings as $building) {
                 $reward = $config[$building['building_key']]['repair']['xp_reward'] ?? null;
                 if (!is_int($reward) || $reward < 0) {
@@ -161,10 +179,12 @@ final class BuildingRepairProgression
                 $total = $new['total_xp'];
                 $stmt->execute(['id' => $building['id']]);
             }
+
             if ($buildings) {
                 $stmt = $db->prepare('UPDATE player_progress SET resort_level=:level, current_xp=:xp, total_xp=:total WHERE player_id=:id');
-                $stmt->execute(['level'=>$level,'xp'=>$xp,'total'=>$total,'id'=>$playerId]);
+                $stmt->execute(['level' => $level, 'xp' => $xp, 'total' => $total, 'id' => $playerId]);
             }
+
             return count($buildings);
         });
     }

@@ -14,6 +14,8 @@ COPY config/ /app/config/
 COPY scripts/reset_demo_player.php /app/scripts/reset_demo_player.php
 COPY scripts/init_demo_player.php /app/scripts/init_demo_player.php
 COPY scripts/player_session.php /app/scripts/player_session.php
+COPY scripts/set_worker_upgrade_prices.php /app/scripts/set_worker_upgrade_prices.php
+COPY scripts/set_building_prices.php /app/scripts/set_building_prices.php
 
 EXPOSE 8080
 

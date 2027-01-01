@@ -12,6 +12,7 @@ final class OfflineProtection
         $buildings->execute([$playerId]);
         $production = $db->prepare('SELECT garden_key, current_level FROM garden_productions WHERE player_id = ?');
         $production->execute([$playerId]);
+
         return ResortState::snapshot($db, $playerId) + [
             'buildings' => $buildings->fetchAll(),
             'production_levels' => $production->fetchAll(PDO::FETCH_KEY_PAIR),
@@ -26,43 +27,62 @@ final class OfflineProtection
                 throw new RuntimeException('Unexpected offline service boost change');
             }
         }
-        $levels = array_column($after['productions'], 'current_level', 'building_key');
-        foreach ($before['production_levels'] as $key => $level) {
-            if (($levels[$key] ?? null) !== $level) throw new RuntimeException('Production level changed offline');
-        }
 
         $current = array_column($after['buildings'], null, 'building_key');
-        if (count($current) !== count($before['buildings'])) throw new RuntimeException('Building count changed offline');
+        if (count($current) !== count($before['buildings'])) {
+            throw new RuntimeException('Building count changed offline');
+        }
+
+        $completedUpgradeKeys = [];
         foreach ($before['buildings'] as $original) {
-            $building = $current[$original['building_key']] ?? null;
+            $key = $original['building_key'];
+            $building = $current[$key] ?? null;
             if (!$building) throw new RuntimeException('Missing building on return');
 
             // Only already scheduled work can change a building during resume.
-            if ($original['repair_status'] === 'in_progress' && $original['repair_ends_at'] !== null &&
+            if ($original['repair_status'] === 'in_progress' &&
+                $original['repair_ends_at'] !== null &&
                 $building['repair_status'] === 'completed') {
                 $original['repair_status'] = 'completed';
                 $original['repair_ends_at'] = null;
                 --$repairs;
             }
+
             if ($original['upgrade_ends_at'] !== null && $building['upgrade_ends_at'] === null) {
                 ++$original['current_level'];
                 $original['upgrade_ends_at'] = null;
+                $completedUpgradeKeys[$key] = true;
                 --$upgrades;
             }
+
             foreach ($original as $field => $value) {
-                if ($building[$field] !== $value) throw new RuntimeException("Unexpected offline building change to $field");
+                if ($building[$field] !== $value) {
+                    throw new RuntimeException("Unexpected offline building change to $field");
+                }
             }
         }
-        if ($repairs !== 0 || $upgrades !== 0) throw new RuntimeException('Offline completion count mismatch');
+
+        if ($repairs !== 0 || $upgrades !== 0) {
+            throw new RuntimeException('Offline completion count mismatch');
+        }
+
+        $levels = array_column($after['productions'], 'current_level', 'building_key');
+        foreach ($before['production_levels'] as $key => $level) {
+            $expected = (int) $level + (isset($completedUpgradeKeys[$key]) ? 1 : 0);
+
+            if (!isset($levels[$key]) || (int) $levels[$key] !== $expected) {
+                throw new RuntimeException('Unexpected offline production level change');
+            }
+        }
     }
 
-    // Called before committing a resume. Reject the entire transaction if a timer
-    // or production calculation changed anything outside its reward budget.
+    // Called before committing a resume. Reject changes outside the reward budget.
     public static function verify(array $before, array $after, array $limits, int $repairs, int $upgrades): void
     {
         self::verifyConditions($before, $after, $repairs, $upgrades);
-        foreach (['workers', 'unlocked_areas', 'save_id', 'gems', 'resources', 'current_day', 'last_completed_wave',
-                  'resort_rating', 'guest_satisfaction'] as $field) {
+
+        foreach (['workers', 'unlocked_areas', 'save_id', 'gems', 'resources', 'current_day',
+            'last_completed_wave', 'resort_rating', 'guest_satisfaction'] as $field) {
             if ($before[$field] !== $after[$field]) {
                 throw new RuntimeException("Unexpected offline change to $field");
             }
@@ -75,6 +95,7 @@ final class OfflineProtection
                 }
             }
         }
+
         $leveled = $after['resort_level'] > $before['resort_level'];
         if ($after['resort_level'] < $before['resort_level'] ||
             $after['total_xp'] < $before['total_xp'] ||
@@ -94,12 +115,12 @@ final class OfflineProtection
             $type = $gain['ingredient_type'];
             $amount = $gain['amount'];
             $credits[$type] = ($credits[$type] ?? 0) + $amount;
-            if (!isset($expected[$type]) || $amount <= 0 ||
-                $credits[$type] > ($limits['ingredient_limits'][$type] ?? 0)) {
+            if (!isset($expected[$type]) || $amount <= 0 || $credits[$type] > ($limits['ingredient_limits'][$type] ?? 0)) {
                 throw new RuntimeException('Invalid offline ingredient credit');
             }
             $expected[$type] += $amount;
         }
+
         if ($expected !== array_column($after['inventory'], 'amount', 'ingredient_type')) {
             throw new RuntimeException('Offline inventory credit mismatch');
         }
